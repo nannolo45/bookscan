@@ -87,7 +87,17 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Signing key
+        env: { KEYSTORE_B64: "${{ secrets.ANDROID_KEYSTORE_B64 }}" }
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "BOOKSCAN_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_B64 secret: the APK is signed with a throwaway debug key and will not update over an installed copy."
+          fi
       - run: ./gradlew --no-daemon assembleRelease
+        env: { BOOKSCAN_KEYSTORE_PASSWORD: "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" }
       - run: cp app/build/outputs/apk/release/app-release.apk Bookscan.apk
       - name: Upload to release
         if: github.event_name != 'pull_request'

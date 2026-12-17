@@ -12,15 +12,27 @@ android {
         applicationId = "app.bookscan"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI numbers every build, so each new APK is an update of the one before.
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionName = "0.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+    }
+
+    // One fixed key (from the repo secrets in CI) so updates install over the old app.
+    val keystore = System.getenv("BOOKSCAN_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (keystore != null) create("release") {
+            storeFile = keystore
+            storePassword = System.getenv("BOOKSCAN_KEYSTORE_PASSWORD")
+            keyAlias = "bookscan"
+            keyPassword = System.getenv("BOOKSCAN_KEYSTORE_PASSWORD")
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key so the APK installs directly; fine for personal use.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without the release key (local builds) fall back to the debug key so the APK still installs.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
