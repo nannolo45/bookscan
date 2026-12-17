@@ -98,10 +98,10 @@ The DH4300 Plus has an ARM64 processor (Rockchip RK3588C) and 8 GB RAM; this ima
 
 1. In UGOS Pro, install **Docker** from the App Center.
 2. In **Files**, create a folder such as `docker/bookscan` and copy into it the contents of this folder (`Dockerfile`, `docker-compose.yml`, `pyproject.toml`, `README.md` and the `bookscan` folder).
-3. Edit `docker-compose.yml`: set `BOOKSCAN_URL` to your NAS's address (UGOS Pro shows it under Control Panel → Network, e.g. `http://192.168.1.50:8765`) and `BOOKSCAN_TOKEN` to a long random secret.
+3. Edit `docker-compose.yml`: set `BOOKSCAN_URL` to your NAS's address (UGOS Pro shows it under Control Panel → Network, e.g. `http://192.168.1.50:8765`) Leave `BOOKSCAN_TOKEN` empty: the server makes a safe token and keeps it (or set your own, letters and numbers only).
 4. Open **Docker → Project → Create**, name it `bookscan`, choose the `docker/bookscan` folder as the path; it picks up `docker-compose.yml`. Deploy. The first build downloads and installs everything and takes about 15–30 minutes on the NAS.
    *If the Project screen refuses to build:* enable SSH in Control Panel → Terminal, log in and run `cd /volume1/docker/bookscan && sudo docker compose up -d --build`.
-5. Open the container's **Log**: it prints the pairing QR code, the address and the token. In the app go to **Settings → On my server**, then scan the code or type the address and token, and tap **Save and test**.
+5. Open `http://<NAS address>:8765` in a browser: it should say *Bookscan server is running*. The container's **Log** prints the pairing QR code, the address, the token and a `/pair?token=…` link that shows the QR code in a browser. In the app go to **Settings → On my server**, then scan the code or type the address and token, and tap **Save and test**.
 
 Processing speed on the NAS: a few seconds per page with the basic engine; with Docling expect roughly 10–30 s per page on the first run, so a 300-page book is a job for an evening. The first Docling run also downloads about 500 MB of models into `data/models`. To trade table rebuilding for speed, set `WITH_DOCLING: "false"` (smaller image) or `BOOKSCAN_ENGINE: "basic"`.
 

@@ -27,7 +27,7 @@ import zipfile
 from pathlib import Path
 from urllib.parse import quote
 
-from flask import Flask, abort, jsonify, request, send_file
+from flask import Response, Flask, abort, jsonify, request, send_file
 
 from . import __version__, extract_docling
 from .pipeline import Job, run
@@ -44,8 +44,12 @@ PUBLIC_URL = ""
 
 
 def load_token() -> str:
-    if os.environ.get("BOOKSCAN_TOKEN"):
-        return os.environ["BOOKSCAN_TOKEN"]
+    env = "".join(os.environ.get("BOOKSCAN_TOKEN", "").split())  # no spaces or line breaks
+    if env:
+        if not re.fullmatch(r"[A-Za-z0-9_\-.~]+", env):
+            print("Note: BOOKSCAN_TOKEN has symbols that are awkward to type and break some links. "
+                  "Use only letters and numbers, or leave it empty and the server makes one.")
+        return env
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
     if CONFIG.exists():
         data = json.loads(CONFIG.read_text())
@@ -67,11 +71,21 @@ def lan_ip() -> str:
         s.close()
 
 
+def token_ok(given: str) -> bool:
+    return bool(given) and secrets.compare_digest(given, TOKEN)
+
+
 @app.before_request
 def check_token():
+    if request.path in ("/", "/api/ping", "/favicon.ico"):
+        return  # status only, no secrets
     if request.path == "/pair":
-        if request.remote_addr not in ("127.0.0.1", "::1"):
-            abort(403)  # the pairing page shows the token: only on this computer
+        # The pairing page shows the token: only on this computer, or with the token in the address.
+        if request.remote_addr not in ("127.0.0.1", "::1") and not token_ok(request.args.get("token", "")):
+            return Response(PAGE.format(body="<h1>Pair your phone</h1><p>Add your token to the address, like "
+                                        "<code>/pair?token=YOUR-TOKEN</code>. It is the <code>BOOKSCAN_TOKEN</code> in "
+                                        "docker-compose.yml, and it is also printed in the server's log.</p>"),
+                            status=403, mimetype="text/html")
         return
     if not request.path.startswith("/api/"):
         abort(404)
@@ -82,6 +96,27 @@ def check_token():
 
 def get_job(job_id: str) -> dict:
     return JOBS.get(job_id) or abort(404)
+
+
+PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>Bookscan server</title>
+<style>body{{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem;color:#1c1f24}}
+code{{background:#f1efe9;padding:.15rem .4rem;border-radius:4px;word-break:break-all}}</style></head><body>
+{body}
+</body></html>"""
+
+
+@app.get("/")
+def home():
+    engine = "Docling (tables rebuilt)" if extract_docling.available() else "basic"
+    return PAGE.format(body=f"<h1>Bookscan server is running</h1><p>Version {__version__}, engine: {engine}.</p>"
+                            "<p>To pair your phone open <code>/pair?token=YOUR-TOKEN</code> on this address "
+                            "(the token is <code>BOOKSCAN_TOKEN</code> in docker-compose.yml, also shown in the server's log), "
+                            "or type the address and token into the app under <b>Settings → On my server</b>.</p>")
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return "", 204
 
 
 @app.get("/api/ping")
@@ -176,15 +211,11 @@ def pair_page():
         qr = img.to_string(encoding="unicode")
     except ImportError:
         qr = "<p>(Install the qrcode package to show a QR code here: pip install qrcode)</p>"
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Pair Bookscan</title>
-<style>body{{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem;color:#1c1f24}}
-code{{background:#f1efe9;padding:.15rem .4rem;border-radius:4px;word-break:break-all}}</style></head><body>
-<h1>Pair your phone</h1>
+    return PAGE.format(body=f"""<h1>Pair your phone</h1>
 <p>In the Bookscan app open <b>Settings → Process on my server → Scan pairing code</b> and point the phone at this code.</p>
 {qr}
 <p>Or type it in by hand:<br>Server address: <code>{PUBLIC_URL}</code><br>Token: <code>{TOKEN}</code></p>
-<p>The phone must reach this computer: same Wi-Fi, or a VPN such as Tailscale when you are away.</p>
-</body></html>"""
+<p>The phone must reach this computer: same Wi-Fi, or a VPN such as Tailscale when you are away.</p>""")
 
 
 def worker():
@@ -230,7 +261,7 @@ def main(argv=None) -> None:
     threading.Thread(target=worker, daemon=True).start()
     engine = "Docling" if extract_docling.available() else "basic (pip install docling for better tables)"
     print(f"Bookscan server {__version__} on {PUBLIC_URL}  · engine: {engine}")
-    print("Pair your phone: open http://127.0.0.1:%d/pair on this computer," % a.port)
+    print(f"Pair your phone: open {PUBLIC_URL}/pair?token={quote(TOKEN, safe='')} in a browser,")
     print("or in the app enter the server address and token, or scan this code:")
     try:
         import qrcode

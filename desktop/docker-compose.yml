@@ -13,8 +13,9 @@ services:
     environment:
       # The address your phone uses to reach the NAS. Put your NAS's IP here.
       BOOKSCAN_URL: "http://192.168.1.50:8765"
-      # Your own secret. Any long random text; you type or scan it into the phone once.
-      BOOKSCAN_TOKEN: "change-me-to-a-long-random-secret"
+      # Leave empty and the server makes a safe token, keeps it in ./data and prints it in the log.
+      # If you set your own, use only letters and numbers.
+      BOOKSCAN_TOKEN: ""
       BOOKSCAN_ENGINE: "auto"     # auto | docling | basic
     volumes:
       - ./data:/data              # jobs, results and Docling's models live here
