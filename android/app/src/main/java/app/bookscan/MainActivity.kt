@@ -78,7 +78,7 @@ data class Palette(
 
 private val LightPalette = Palette(
     paper = Color(0xFFF6F5F1), card = Color.White, ink = Color(0xFF1C1F24), muted = Color(0xFF5B6068),
-    line = Color(0xFFE2E0D8), accent = Color(0xFFB4410F), chip = LocalPalette.current.chip,
+    line = Color(0xFFE2E0D8), accent = Color(0xFFB4410F), chip = Color(0xFFEAE7DF),
     success = Color(0xFF2E7D46), idle = Color(0xFFB9B6AD),
 )
 private val DarkPalette = Palette(
@@ -87,7 +87,7 @@ private val DarkPalette = Palette(
     success = Color(0xFF6FCF8E), idle = Color(0xFF5A5F67),
 )
 
-val LocalPalette = staticCompositionLocalOf { LightPalette }
+val LocalPalette = staticCompositionLocalOf<Palette> { LightPalette }
 private val Paper @Composable get() = LocalPalette.current.paper
 private val CardBg @Composable get() = LocalPalette.current.card
 private val Ink @Composable get() = LocalPalette.current.ink
