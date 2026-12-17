@@ -1,0 +1,143 @@
+package app.bookscan
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.zip.ZipInputStream
+
+/**
+ * Talks to bookscan-server (desktop or NAS): uploads the pages, waits while the
+ * server digitizes them, then downloads the PDF, EPUB and text+images.
+ */
+class ServerClient(private val baseUrl: String, private val token: String) {
+
+    data class Info(val version: String, val engine: String)
+
+    suspend fun ping(): Info = withContext(Dispatchers.IO) {
+        val j = JSONObject(request("GET", "/api/ping").decodeToString())
+        Info(j.optString("version"), j.optString("engine"))
+    }
+
+    suspend fun digitize(book: Book, onProgress: (Progress) -> Unit) = withContext(Dispatchers.IO) {
+        val pages = book.pages()
+        require(pages.isNotEmpty()) { "This book has no pages yet." }
+        val out = book.outDir.apply { mkdirs() }
+        val jobFile = File(out, "server_job.txt")
+
+        // A job started earlier (the app was closed meanwhile) may still be running or done.
+        var jobId = jobFile.takeIf { it.exists() }?.readText()?.trim()
+        if (jobId != null) {
+            val state = runCatching { status(jobId!!).optString("state") }.getOrNull()
+            if (state !in setOf("queued", "processing", "done")) jobId = null
+        }
+        if (jobId == null) {
+            val body = JSONObject().put("title", book.title).put("lang", tesseractLang(book.language)).toString()
+            jobId = JSONObject(request("POST", "/api/jobs", body.toByteArray(), "application/json").decodeToString())
+                .getString("id")
+            pages.forEachIndexed { i, f ->
+                onProgress(Progress(0, i + 1, pages.size, "Uploading page ${i + 1} of ${pages.size}"))
+                retry { request("PUT", "/api/jobs/$jobId/pages/${i + 1}", f.readBytes(), "image/jpeg") }
+            }
+            request("POST", "/api/jobs/$jobId/start")
+            jobFile.writeText(jobId)
+        }
+
+        while (true) {
+            val s = retry { status(jobId!!) }
+            when (s.optString("state")) {
+                "done" -> break
+                "error" -> { jobFile.delete(); throw IOException(s.optString("error", "the server could not process the book")) }
+                "queued" -> onProgress(Progress(1, 0, pages.size, "Waiting for the server"))
+                else -> {
+                    val stage = s.optInt("stage")
+                    val msg = s.optString("message").trim().ifEmpty { "Processing on the server" }
+                    onProgress(Progress(if (stage >= 4) 2 else 1, s.optInt("page"), s.optInt("total", pages.size), "Server: $msg"))
+                }
+            }
+            delay(3000)
+        }
+
+        onProgress(Progress(2, pages.size, pages.size, "Downloading your book"))
+        val safe = book.title.replace(Regex("[^\\w\\- ]"), "").trim().ifEmpty { "Book" }
+        val results = mutableListOf<File>()
+        for ((kind, name) in listOf("pdf" to "$safe.pdf", "epub" to "$safe.epub", "zip" to "$safe (text and images).zip")) {
+            val f = File(out, name)
+            runCatching { download("/api/jobs/$jobId/files/$kind", f) }.onSuccess { results += f }
+        }
+        // Unpack the text and images so the app can show them.
+        results.firstOrNull { it.extension == "zip" }?.let { unzip(it, out) }
+        runCatching { request("DELETE", "/api/jobs/$jobId") }
+        jobFile.delete()
+        results
+    }
+
+    private fun status(jobId: String) = JSONObject(request("GET", "/api/jobs/$jobId").decodeToString())
+
+    private fun tesseractLang(code: String) = when (code) {
+        "it" -> "ita+eng"; "fr" -> "fra"; "de" -> "deu"; "es" -> "spa"; else -> "eng"
+    }
+
+    private fun open(method: String, path: String): HttpURLConnection =
+        (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 10_000
+            readTimeout = 120_000
+            setRequestProperty("Authorization", "Bearer $token")
+        }
+
+    private fun request(method: String, path: String, body: ByteArray? = null, type: String? = null): ByteArray {
+        val c = open(method, path)
+        try {
+            if (body != null) {
+                c.doOutput = true
+                c.setFixedLengthStreamingMode(body.size)
+                type?.let { c.setRequestProperty("Content-Type", it) }
+                c.outputStream.use { it.write(body) }
+            }
+            val code = c.responseCode
+            if (code == 401) throw IOException("The server refused the token. Pair the app again.")
+            if (code !in 200..299) throw IOException("Server answered $code for $path")
+            return c.inputStream.use { it.readBytes() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun download(path: String, target: File) {
+        val c = open("GET", path)
+        try {
+            if (c.responseCode !in 200..299) throw IOException("Server answered ${c.responseCode}")
+            c.inputStream.use { input -> target.outputStream().use { input.copyTo(it) } }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun unzip(zip: File, into: File) {
+        val root = into.canonicalFile
+        ZipInputStream(zip.inputStream()).use { z ->
+            while (true) {
+                val e = z.nextEntry ?: break
+                val f = File(into, e.name).canonicalFile
+                if (!f.path.startsWith(root.path + File.separator)) continue // ignore unsafe paths
+                if (e.isDirectory) f.mkdirs() else { f.parentFile?.mkdirs(); f.outputStream().use { z.copyTo(it) } }
+            }
+        }
+    }
+
+    private suspend fun <T> retry(times: Int = 4, block: () -> T): T {
+        var last: Exception? = null
+        repeat(times) { attempt ->
+            try { return block() } catch (e: IOException) {
+                if (e.message?.contains("token") == true) throw e
+                last = e; delay(2000L * (attempt + 1))
+            }
+        }
+        throw last ?: IOException("Network error")
+    }
+}

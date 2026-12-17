@@ -1,0 +1,108 @@
+package app.bookscan
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+sealed class Screen {
+    data object Library : Screen()
+    data class Pages(val bookId: String) : Screen()
+    data class Digitizing(val bookId: String) : Screen()
+    data class Result(val bookId: String) : Screen()
+    data object Settings : Screen()
+}
+
+class BookViewModel(app: Application) : AndroidViewModel(app) {
+    val store = BookStore(app)
+
+    private val _screen = MutableStateFlow<Screen>(Screen.Library)
+    val screen: StateFlow<Screen> = _screen
+
+    private val _books = MutableStateFlow(store.list())
+    val books: StateFlow<List<Book>> = _books
+
+    /** Bumped whenever a book's pages change, so screens reload. */
+    private val _revision = MutableStateFlow(0)
+    val revision: StateFlow<Int> = _revision
+
+    private val _progress = MutableStateFlow<Progress?>(null)
+    val progress: StateFlow<Progress?> = _progress
+
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error
+
+    private val _settings = MutableStateFlow(Settings.load(app))
+    val settings: StateFlow<Settings> = _settings
+
+    private var job: Job? = null
+
+    fun saveSettings(s: Settings) { Settings.save(getApplication(), s); _settings.value = Settings.load(getApplication()) }
+
+    /** Handles a scanned or opened pairing code. Returns false if it is not one. */
+    fun pair(link: String): Boolean {
+        val s = Settings.fromPairingLink(_settings.value, link) ?: return false
+        saveSettings(s); return true
+    }
+
+    suspend fun testServer(s: Settings): String = try {
+        val info = ServerClient(s.serverUrl, s.token).ping()
+        "Connected · server ${info.version} · ${if (info.engine == "docling") "best layout engine (tables rebuilt)" else "basic engine"}"
+    } catch (e: Exception) {
+        "Could not connect: ${e.message}"
+    }
+
+    fun go(s: Screen) { _screen.value = s; refresh() }
+
+    fun refresh() { _books.value = store.list(); _revision.value++ }
+
+    fun book(id: String) = store.get(id)
+
+    fun newBook(title: String): Book = store.create(title.ifBlank { "New book" }).also { refresh() }
+
+    fun rename(book: Book, title: String, language: String) {
+        store.save(book.copy(title = title.ifBlank { book.title }, language = language)); refresh()
+    }
+
+    fun addPages(book: Book, uris: List<Uri>) = viewModelScope.launch {
+        withContext(Dispatchers.IO) { store.addPages(book, uris) }
+        refresh()
+    }
+
+    fun deletePage(book: Book, index: Int) {
+        book.pages().getOrNull(index)?.let { store.deletePage(book, it) }; refresh()
+    }
+
+    fun movePage(book: Book, from: Int, to: Int) { store.movePage(book, from, to); refresh() }
+
+    fun deleteBook(book: Book) { store.delete(book); go(Screen.Library) }
+
+    fun dismissError() { _error.value = null }
+
+    fun digitize(book: Book) {
+        if (job?.isActive == true) return
+        _progress.value = Progress(0, 0, book.pages().size, "Starting")
+        _screen.value = Screen.Digitizing(book.id)
+        job = viewModelScope.launch {
+            try {
+                val s = _settings.value
+                if (s.useServer) ServerClient(s.serverUrl, s.token).digitize(book) { _progress.value = it }
+                else Digitizer(book).digitize { _progress.value = it }
+                book.markDigitized()
+                _screen.value = Screen.Result(book.id)
+            } catch (e: Exception) {
+                _error.value = "Digitizing failed: ${e.message}"
+                _screen.value = Screen.Pages(book.id)
+            } finally {
+                _progress.value = null
+                refresh()
+            }
+        }
+    }
+}

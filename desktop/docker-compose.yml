@@ -1,0 +1,24 @@
+# Bookscan processing server for a NAS (UGREEN UGOS Pro Docker app: Project > Create).
+services:
+  bookscan:
+    build:
+      context: .
+      args:
+        WITH_DOCLING: "true"      # "false" = smaller and faster, but tables stay images
+    image: bookscan-server:latest
+    container_name: bookscan
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    environment:
+      # The address your phone uses to reach the NAS. Put your NAS's IP here.
+      BOOKSCAN_URL: "http://192.168.1.50:8765"
+      # Your own secret. Any long random text; you type or scan it into the phone once.
+      BOOKSCAN_TOKEN: "change-me-to-a-long-random-secret"
+      BOOKSCAN_ENGINE: "auto"     # auto | docling | basic
+    volumes:
+      - ./data:/data              # jobs, results and Docling's models live here
+    deploy:
+      resources:
+        limits:
+          memory: 5g              # leaves room for the NAS itself (8 GB total)

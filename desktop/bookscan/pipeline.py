@@ -1,0 +1,104 @@
+"""The whole job, start to finish: photos in, digitized book out."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import extract_basic, extract_docling
+from .export import to_epub, to_html
+from .preprocess import PrepOptions, list_images, prepare_photo, save_page
+from .searchable import build_pdf
+
+LANG_CODES = {"eng": "en", "ita": "it", "fra": "fr", "deu": "de", "spa": "es"}
+
+
+@dataclass
+class Job:
+    photos_dir: Path
+    out_dir: Path
+    title: str = "Book"
+    languages: str = "eng"
+    engine: str = "auto"          # "auto", "docling" or "basic"
+    prep: PrepOptions = field(default_factory=PrepOptions)
+    outputs: tuple[str, ...] = ("pdf", "md", "html", "epub")
+    photos: list[Path] | None = None  # explicit page order; default: files in photos_dir by name
+
+
+def safe_name(title: str) -> str:
+    return re.sub(r"[^\w\- ]", "", title).strip() or "Book"
+
+
+def run(job: Job, log=print) -> dict[str, Path]:
+    t0 = time.time()
+    out = Path(job.out_dir)
+    pages_dir = out / "pages"
+    if pages_dir.exists():
+        shutil.rmtree(pages_dir)
+    pages_dir.mkdir(parents=True)
+    results: dict[str, Path] = {}
+    workers = max(1, min(4, (os.cpu_count() or 2) - 1))
+
+    photos = job.photos or list_images(Path(job.photos_dir))
+    if not photos:
+        raise RuntimeError(f"No photos found in {job.photos_dir}")
+
+    log(f"1/4 Cleaning up {len(photos)} photos (crop, flatten, straighten)")
+    ext = ".png" if job.prep.enhance == "bw" else ".jpg"
+
+    def prep(photo):
+        return prepare_photo(photo, job.prep)
+
+    pages: list[Path] = []
+    with ThreadPoolExecutor(workers) as pool:
+        for i, imgs in enumerate(pool.map(prep, photos), 1):
+            log(f"  photo {i}/{len(photos)}: {photos[i - 1].name}")
+            for img in imgs:
+                p = pages_dir / f"page_{len(pages) + 1:04d}{ext}"
+                save_page(img, p, job.prep.page_width_mm)
+                pages.append(p)
+    log(f"  {len(pages)} pages ready")
+
+    log("2/4 Reading the text (OCR) and building the searchable PDF")
+    rows: list[list[dict]] = [None] * len(pages)  # type: ignore[list-item]
+
+    def ocr(i):
+        rows[i] = extract_basic.run_tesseract(pages[i], job.languages)
+        return i
+
+    with ThreadPoolExecutor(workers) as pool:
+        for n, _ in enumerate(pool.map(ocr, range(len(pages))), 1):
+            log(f"  reading page {n}/{len(pages)}")
+    searchable = out / f"{safe_name(job.title)}.pdf"
+    build_pdf(pages, rows, searchable, job.title)
+    results["pdf"] = searchable
+
+    if not ({"md", "html", "epub"} & set(job.outputs)):
+        log(f"Done in {time.time() - t0:.0f}s")
+        return results
+
+    engine = job.engine
+    if engine == "auto":
+        engine = "docling" if extract_docling.available() else "basic"
+    log(f"3/4 Finding headings, pictures and tables ({engine} engine)")
+    text_dir = out / "digital"
+    if text_dir.exists():
+        shutil.rmtree(text_dir)
+    if engine == "docling":
+        md = extract_docling.extract_book(searchable, text_dir, job.languages, log=log)
+    else:
+        md = extract_basic.extract_book(pages, text_dir, job.languages, log=log, ocr_rows=rows)
+    results["md"] = md
+
+    log("4/4 Writing HTML and EPUB")
+    if "html" in job.outputs:
+        results["html"] = to_html(md, job.title)
+    if "epub" in job.outputs:
+        lang = LANG_CODES.get(job.languages.split("+")[0], "en")
+        results["epub"] = to_epub(md, out / f"{safe_name(job.title)}.epub", job.title, lang)
+    log(f"Done in {time.time() - t0:.0f}s")
+    return results

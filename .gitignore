@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+desktop/build/
+desktop/dist/
+desktop/packaging/bookscan.png
+desktop/packaging/bookscan.ico
+desktop/data/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk

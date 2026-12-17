@@ -1,0 +1,94 @@
+# bookscan
+
+Turn photos of a book (phone or mirrorless camera) into a real digital book:
+
+* **Searchable PDF** that looks exactly like the printed pages, with selectable, searchable text.
+* **Markdown + HTML** with the text as editable text, headings kept, and every picture, map and diagram saved as its own image in the right place.
+* **EPUB** for reading on a phone, tablet or e-reader.
+
+Everything runs on your own computer. Nothing is uploaded anywhere.
+
+## What it does to each photo
+
+1. Finds the page edges and flattens the perspective, so a photo taken at an angle becomes a straight page.
+2. Splits two-page spreads into two pages (landscape photos, at the fold).
+3. Straightens slightly tilted text.
+4. Evens out the light: paper turns white, shadows and the phone's light falloff disappear, colour illustrations keep their colour.
+5. Reads the text (Tesseract OCR) and builds the searchable PDF.
+6. Pulls apart text and images and writes the digital version.
+
+## Install
+
+**Windows 11:** download `Bookscan-Setup.exe` from the [latest release](../../releases/latest) and run it. Everything is included (Tesseract too). Windows may warn that the publisher is unknown: choose "More info → Run anyway".
+
+**Linux (Fedora, Ubuntu, …):** download `Bookscan-linux-x86_64.tar.gz` from the [latest release](../../releases/latest), unpack it and run `./install-linux.sh`. Bookscan then appears in your app menu. Or use `Bookscan-x86_64.AppImage`: make it executable and double-click it (on Fedora, if it doesn't start, run it once with `--appimage-extract-and-run` or install `fuse-libs`).
+
+The app opens in its own window using Edge (Windows) or Chrome/Chromium if installed (Linux); otherwise it opens in your normal browser.
+
+**From source (developers):** Python 3.10+, Tesseract installed, then `pip install .` and run `bookscan-ui`.
+
+## Use it
+
+**Point and click:** start Bookscan. Create a book from a folder of photos (or drop photos into the window), drag pages into order, press **Digitize book**, then read it or export PDF, EPUB, HTML or Markdown. Books are kept in `Documents\Bookscan` (Windows) or `~/Bookscan` (Linux). In **Settings** you can switch light/dark mode and choose to process on your NAS instead of this computer.
+
+**Command line:**
+```
+bookscan path/to/photos -t "My Rulebook" -l eng
+bookscan path/to/photos -l ita --split yes          # always split spreads
+bookscan path/to/photos -l eng+ita --page-width-mm 216
+bookscan path/to/photos --pdf-only                  # just the searchable PDF
+```
+Run `bookscan --help` for all options.
+
+Output folder (`<photos>_digital` by default):
+```
+My Rulebook.pdf        searchable PDF
+My Rulebook.epub       e-book
+digital/book.md        editable text with images
+digital/book.html      the same, ready to open in a browser
+digital/images/        every picture, map and diagram
+pages/                 the cleaned page images
+```
+
+## Taking good photos
+
+* Lay the book flat on a dark, plain surface (a dark tablecloth works well). The contrast lets the app find the page edges.
+* Shoot from straight above, filling most of the frame. A small angle is fine; it gets corrected.
+* Use even light: daylight from a window or two lamps from the sides. Avoid the flash (glare on glossy pages).
+* For a mirrorless camera: f/5.6 to f/8, ISO as low as the light allows, a tripod or copy stand if you have one. 20+ megapixels is more than enough.
+* Phone: turn off "Live" and HDR "Smart" modes if pages look over-processed; hold the phone flat and parallel to the page.
+* Keep photo file names in page order (cameras do this automatically). Retake a page? Name the new file so it sorts in the same place.
+* Glossy rulebook pages: tilt the light, not the camera, until reflections disappear.
+
+## Which engine?
+
+| | Basic (built in) | Docling (optional) |
+|---|---|---|
+| Text, headings, paragraphs | yes | yes, better on complex layouts |
+| Pictures, maps, diagrams as images | yes | yes |
+| Tables | kept as images | rebuilt as real tables |
+| Sidebars, boxed rules, captions | ok | good |
+| Speed (CPU) | seconds per page | 5 to 20 s per page |
+
+After converting, skim the Markdown or HTML for OCR slips (common ones: `l`/`1`, `O`/`0`, unit counters read as text). Markdown is plain text, so any editor works; Obsidian or Typora make it pleasant.
+
+## Processing server (for the phone app)
+
+The Bookscan phone app can send pages to a computer or NAS and let it do the heavy work (much faster for a 300-page book, and with Docling it rebuilds tables).
+
+On a computer: `pip install ".[docling]"`, then run `bookscan-server`. A page opens with a QR code; in the app go to **Settings → On my server → Scan pairing code**.
+
+### On a UGREEN NAS (DH4300 Plus or any UGOS Pro model with Docker)
+
+The DH4300 Plus has an ARM64 processor (Rockchip RK3588C) and 8 GB RAM; this image builds natively on it.
+
+1. In UGOS Pro, install **Docker** from the App Center.
+2. In **Files**, create a folder such as `docker/bookscan` and copy into it the contents of this folder (`Dockerfile`, `docker-compose.yml`, `pyproject.toml`, `README.md` and the `bookscan` folder).
+3. Edit `docker-compose.yml`: set `BOOKSCAN_URL` to your NAS's address (UGOS Pro shows it under Control Panel → Network, e.g. `http://192.168.1.50:8765`) and `BOOKSCAN_TOKEN` to a long random secret.
+4. Open **Docker → Project → Create**, name it `bookscan`, choose the `docker/bookscan` folder as the path; it picks up `docker-compose.yml`. Deploy. The first build downloads and installs everything and takes about 15–30 minutes on the NAS.
+   *If the Project screen refuses to build:* enable SSH in Control Panel → Terminal, log in and run `cd /volume1/docker/bookscan && sudo docker compose up -d --build`.
+5. Open the container's **Log**: it prints the pairing QR code, the address and the token. In the app go to **Settings → On my server**, then scan the code or type the address and token, and tap **Save and test**.
+
+Processing speed on the NAS: a few seconds per page with the basic engine; with Docling expect roughly 10–30 s per page on the first run, so a 300-page book is a job for an evening. The first Docling run also downloads about 500 MB of models into `data/models`. To trade table rebuilding for speed, set `WITH_DOCLING: "false"` (smaller image) or `BOOKSCAN_ENGINE: "basic"`.
+
+Away from home: install Tailscale on the NAS (UGOS Pro App Center) and on the phone, and use the NAS's Tailscale address as `BOOKSCAN_URL`.

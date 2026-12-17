@@ -1,0 +1,105 @@
+"""Client for bookscan-server (e.g. on a NAS): upload pages, wait, download results."""
+from __future__ import annotations
+
+import io
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+from .pipeline import safe_name
+
+
+class RemoteError(RuntimeError):
+    pass
+
+
+class Remote:
+    def __init__(self, url: str, token: str):
+        self.url = url.rstrip("/")
+        self.token = token
+
+    def _req(self, method: str, path: str, body: bytes | None = None, ctype: str | None = None, timeout=120) -> bytes:
+        req = urllib.request.Request(self.url + path, data=body, method=method)
+        req.add_header("Authorization", f"Bearer {self.token}")
+        if ctype:
+            req.add_header("Content-Type", ctype)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                raise RemoteError("The server refused the token. Check it in Settings.") from e
+            raise RemoteError(f"Server answered {e.code} for {path}") from e
+        except urllib.error.URLError as e:
+            raise RemoteError(f"Could not reach the server at {self.url}: {e.reason}") from e
+
+    def _retry(self, fn, tries=4):
+        for i in range(tries):
+            try:
+                return fn()
+            except RemoteError as e:
+                if "token" in str(e) or i == tries - 1:
+                    raise
+                time.sleep(2 * (i + 1))
+
+    def ping(self) -> dict:
+        return json.loads(self._req("GET", "/api/ping", timeout=10))
+
+    def digitize(self, photos: list[Path], out_dir: Path, title: str, lang: str, log=print) -> dict[str, Path]:
+        job = json.loads(self._req("POST", "/api/jobs", json.dumps({"title": title, "lang": lang}).encode(),
+                                   "application/json"))["id"]
+        for i, p in enumerate(photos, 1):
+            log(f"0/4 Uploading page {i}/{len(photos)}")
+            data = _as_jpeg(p)
+            self._retry(lambda: self._req("PUT", f"/api/jobs/{job}/pages/{i}", data, "image/jpeg"))
+        self._req("POST", f"/api/jobs/{job}/start")
+        last = ""
+        while True:
+            s = json.loads(self._retry(lambda: self._req("GET", f"/api/jobs/{job}")))
+            if s["state"] == "done":
+                break
+            if s["state"] == "error":
+                raise RemoteError(s.get("error") or "The server could not process the book")
+            msg = s.get("message", "").strip()
+            if msg and msg != last:
+                msg = re.sub(r"^\d/4\s*", "", msg)
+                log(f"{max(1, s.get('stage', 1))}/4 Server: {msg}")
+                last = msg
+            time.sleep(3)
+        log("4/4 Downloading your book")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        name = safe_name(title)
+        res: dict[str, Path] = {}
+        for kind, fname in (("pdf", f"{name}.pdf"), ("epub", f"{name}.epub")):
+            (out_dir / fname).write_bytes(self._req("GET", f"/api/jobs/{job}/files/{kind}", timeout=600))
+            res[kind] = out_dir / fname
+        z = zipfile.ZipFile(io.BytesIO(self._req("GET", f"/api/jobs/{job}/files/zip", timeout=600)))
+        digital = out_dir / "digital"
+        root = digital.resolve()
+        for member in z.namelist():
+            target = (digital / member).resolve()
+            if root in target.parents:  # ignore unsafe paths
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if not member.endswith("/"):
+                    target.write_bytes(z.read(member))
+        res["md"] = digital / "book.md"
+        res["html"] = digital / "book.html"
+        try:
+            self._req("DELETE", f"/api/jobs/{job}")
+        except RemoteError:
+            pass
+        return res
+
+
+def _as_jpeg(p: Path) -> bytes:
+    if p.suffix.lower() in (".jpg", ".jpeg"):
+        return p.read_bytes()
+    from PIL import Image, ImageOps
+    buf = io.BytesIO()
+    with Image.open(p) as im:
+        ImageOps.exif_transpose(im).convert("RGB").save(buf, "JPEG", quality=92)
+    return buf.getvalue()

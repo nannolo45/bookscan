@@ -1,0 +1,33 @@
+[project]
+name = "bookscan"
+version = "0.1.0"
+description = "Turn photos of book pages into a searchable PDF and an editable digital book (Markdown, HTML, EPUB)."
+requires-python = ">=3.10"
+dependencies = [
+  "opencv-python-headless>=4.8",
+  "numpy",
+  "pillow",
+  "pymupdf>=1.24",
+  "flask>=3",
+  "markdown",
+  "qrcode",
+]
+
+[project.optional-dependencies]
+docling = ["docling>=2"]
+heic = ["pillow-heif"]
+
+[project.scripts]
+bookscan = "bookscan.cli:main"
+bookscan-ui = "bookscan.desktop:main"
+bookscan-server = "bookscan.server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["bookscan"]
+
+[tool.setuptools.package-data]
+bookscan = ["desktop.html"]

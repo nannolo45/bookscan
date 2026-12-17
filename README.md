@@ -1,0 +1,28 @@
+# Bookscan
+
+Turn a printed book into a digital one: photograph the pages, and get
+
+* a **searchable PDF** that looks like the printed book,
+* an **EPUB** for phones and e-readers,
+* **HTML and Markdown** with the text as real text and every picture, map and diagram as its own image.
+
+Made for digitizing wargame rulebooks and other illustrated books.
+
+| | |
+|---|---|
+| [`desktop/`](desktop) | Desktop app for Windows and Linux, the processing server, and its Docker image for a NAS |
+| [`android/`](android) | Android app: scan pages with the camera, process on the phone or on your server |
+
+## Download
+
+Get the latest builds from [Releases](../../releases/latest):
+
+* `Bookscan-Setup.exe`: Windows installer
+* `Bookscan-linux-x86_64.tar.gz` or `Bookscan-x86_64.AppImage`: Linux
+* `Bookscan.apk`: Android (allow "install unknown apps" for your browser or file manager)
+
+Every push builds all three with GitHub Actions (see the Actions tab).
+
+## Process on a NAS
+
+Run the server in Docker on a NAS (e.g. UGREEN NASync DH4300 Plus) and let the phone and the desktop app send pages to it. Steps: [desktop/README.md](desktop/README.md#processing-server-for-the-phone-app).

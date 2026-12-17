@@ -1,0 +1,249 @@
+"""Processing server for the Bookscan phone app.
+
+Run it on a computer at home (or any server):   bookscan-server
+then pair the phone by scanning the QR code shown at http://127.0.0.1:8765/pair
+
+The phone uploads the page images one by one, the server runs the full desktop
+pipeline (with Docling if installed, which is better for tables), and the phone
+downloads the PDF, EPUB and text+images zip when it is done.
+
+Every request needs the server's secret token, which the QR code carries.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import io
+import json
+import queue
+import re
+import secrets
+import shutil
+import socket
+import threading
+import uuid
+import webbrowser
+import zipfile
+from pathlib import Path
+from urllib.parse import quote
+
+from flask import Flask, abort, jsonify, request, send_file
+
+from . import __version__, extract_docling
+from .pipeline import Job, run
+
+CONFIG = Path.home() / ".bookscan" / "server.json"
+WORK = Path.home() / "bookscan_projects" / "server"
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 ** 2  # per request (one page)
+JOBS: dict[str, dict] = {}
+QUEUE: "queue.Queue[str]" = queue.Queue()
+TOKEN = ""
+PUBLIC_URL = ""
+
+
+def load_token() -> str:
+    if os.environ.get("BOOKSCAN_TOKEN"):
+        return os.environ["BOOKSCAN_TOKEN"]
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    if CONFIG.exists():
+        data = json.loads(CONFIG.read_text())
+        if data.get("token"):
+            return data["token"]
+    token = secrets.token_urlsafe(24)
+    CONFIG.write_text(json.dumps({"token": token}))
+    return token
+
+
+def lan_ip() -> str:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))  # no packet is sent; picks the LAN interface
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+@app.before_request
+def check_token():
+    if request.path == "/pair":
+        if request.remote_addr not in ("127.0.0.1", "::1"):
+            abort(403)  # the pairing page shows the token: only on this computer
+        return
+    if not request.path.startswith("/api/"):
+        abort(404)
+    auth = request.headers.get("Authorization", "")
+    if not secrets.compare_digest(auth, f"Bearer {TOKEN}"):
+        abort(401)
+
+
+def get_job(job_id: str) -> dict:
+    return JOBS.get(job_id) or abort(404)
+
+
+@app.get("/api/ping")
+def ping():
+    engine = "docling" if extract_docling.available() else "basic"
+    return jsonify(app="bookscan", version=__version__, engine=engine)
+
+
+@app.post("/api/jobs")
+def create_job():
+    data = request.get_json(silent=True) or {}
+    title = re.sub(r"[^\w\- ]", "", str(data.get("title", "Book"))).strip() or "Book"
+    lang = str(data.get("lang", "eng"))
+    if not re.fullmatch(r"[a-z_]{3,8}(\+[a-z_]{3,8})*", lang):
+        abort(400)
+    job_id = uuid.uuid4().hex[:12]
+    base = WORK / job_id
+    (base / "photos").mkdir(parents=True)
+    JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "base": base, "state": "uploading",
+                    "log": [], "page": 0, "total": 0, "stage": 0, "results": {}, "error": None}
+    return jsonify(id=job_id), 201
+
+
+@app.put("/api/jobs/<job_id>/pages/<int:n>")
+def upload_page(job_id, n):
+    job = get_job(job_id)
+    if job["state"] != "uploading" or not (1 <= n <= 5000):
+        abort(409)
+    body = request.get_data()
+    if not body[:3] == b"\xff\xd8\xff":  # JPEG only
+        abort(415)
+    (job["base"] / "photos" / f"{n:05d}.jpg").write_bytes(body)
+    return "", 204
+
+
+@app.post("/api/jobs/<job_id>/start")
+def start_job(job_id):
+    job = get_job(job_id)
+    if job["state"] != "uploading":
+        abort(409)
+    job["total"] = len(list((job["base"] / "photos").glob("*.jpg")))
+    if job["total"] == 0:
+        abort(400)
+    job["state"] = "queued"
+    QUEUE.put(job_id)
+    return jsonify(state="queued"), 202
+
+
+@app.get("/api/jobs/<job_id>")
+def job_status(job_id):
+    job = get_job(job_id)
+    return jsonify(state=job["state"], stage=job["stage"], page=job["page"], total=job["total"],
+                   message=job["log"][-1] if job["log"] else "", error=job["error"],
+                   files=sorted(job["results"]))
+
+
+@app.get("/api/jobs/<job_id>/files/<kind>")
+def job_file(job_id, kind):
+    job = get_job(job_id)
+    res = job["results"]
+    if kind in ("pdf", "epub") and kind in res:
+        return send_file(res[kind], as_attachment=True)
+    if kind == "zip" and "md" in res:
+        folder = res["md"].parent
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(folder.rglob("*")):
+                z.write(f, f.relative_to(folder))
+        buf.seek(0)
+        return send_file(buf, mimetype="application/zip", as_attachment=True,
+                         download_name=f"{job['title']} (text and images).zip")
+    abort(404)
+
+
+@app.delete("/api/jobs/<job_id>")
+def delete_job(job_id):
+    job = JOBS.pop(job_id, None) or abort(404)
+    shutil.rmtree(job["base"], ignore_errors=True)
+    return "", 204
+
+
+def pairing_link() -> str:
+    return f"bookscan://pair?url={quote(PUBLIC_URL, safe='')}&token={quote(TOKEN, safe='')}"
+
+
+@app.get("/pair")
+def pair_page():
+    try:
+        import qrcode
+        import qrcode.image.svg
+        img = qrcode.make(pairing_link(), image_factory=qrcode.image.svg.SvgPathImage, box_size=12)
+        qr = img.to_string(encoding="unicode")
+    except ImportError:
+        qr = "<p>(Install the qrcode package to show a QR code here: pip install qrcode)</p>"
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Pair Bookscan</title>
+<style>body{{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem;color:#1c1f24}}
+code{{background:#f1efe9;padding:.15rem .4rem;border-radius:4px;word-break:break-all}}</style></head><body>
+<h1>Pair your phone</h1>
+<p>In the Bookscan app open <b>Settings → Process on my server → Scan pairing code</b> and point the phone at this code.</p>
+{qr}
+<p>Or type it in by hand:<br>Server address: <code>{PUBLIC_URL}</code><br>Token: <code>{TOKEN}</code></p>
+<p>The phone must reach this computer: same Wi-Fi, or a VPN such as Tailscale when you are away.</p>
+</body></html>"""
+
+
+def worker():
+    while True:
+        job_id = QUEUE.get()
+        job = JOBS.get(job_id)
+        if not job:
+            continue
+        job["state"] = "processing"
+
+        def log(msg: str):
+            job["log"].append(msg)
+            if m := re.match(r"(\d)/4", msg):
+                job["stage"] = int(m.group(1))
+            if m := re.search(r"(?:photo|page) (\d+)/(\d+)", msg):
+                job["page"], job["total"] = int(m.group(1)), int(m.group(2))
+
+        try:
+            job["results"] = run(Job(photos_dir=job["base"] / "photos", out_dir=job["base"] / "output",
+                                     title=job["title"], languages=job["lang"],
+                                     engine=os.environ.get("BOOKSCAN_ENGINE", "auto")), log=log)
+            job["state"] = "done"
+        except Exception as e:  # report to the phone
+            job["error"] = str(e)
+            job["state"] = "error"
+
+
+def main(argv=None) -> None:
+    global TOKEN, PUBLIC_URL, WORK
+    ap = argparse.ArgumentParser(prog="bookscan-server", description="Processing server for the Bookscan phone app.")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("BOOKSCAN_PORT", "8765")))
+    ap.add_argument("--url", default=os.environ.get("BOOKSCAN_URL"), help="address the phone should use, if not this computer's Wi-Fi address "
+                                  "(e.g. a Tailscale name like http://my-pc:8765)")
+    ap.add_argument("--new-token", action="store_true", help="make a new token (unpairs existing phones)")
+    a = ap.parse_args(argv)
+    if a.new_token and CONFIG.exists():
+        CONFIG.unlink()
+    TOKEN = load_token()
+    PUBLIC_URL = a.url or f"http://{lan_ip()}:{a.port}"
+    if os.environ.get("BOOKSCAN_DATA"):
+        WORK = Path(os.environ["BOOKSCAN_DATA"]) / "jobs"
+    WORK.mkdir(parents=True, exist_ok=True)
+    threading.Thread(target=worker, daemon=True).start()
+    engine = "Docling" if extract_docling.available() else "basic (pip install docling for better tables)"
+    print(f"Bookscan server {__version__} on {PUBLIC_URL}  · engine: {engine}")
+    print("Pair your phone: open http://127.0.0.1:%d/pair on this computer," % a.port)
+    print("or in the app enter the server address and token, or scan this code:")
+    try:
+        import qrcode
+        q = qrcode.QRCode(border=1)
+        q.add_data(pairing_link())
+        q.print_ascii(invert=True)
+    except ImportError:
+        pass
+    print(f"  address: {PUBLIC_URL}\n  token:   {TOKEN}", flush=True)
+    if not os.environ.get("BOOKSCAN_NO_BROWSER"):
+        threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{a.port}/pair")).start()
+    app.run(host="0.0.0.0", port=a.port, threaded=True)
+
+
+if __name__ == "__main__":
+    main()
