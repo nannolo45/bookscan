@@ -15,7 +15,7 @@ Made for digitizing wargame rulebooks and other illustrated books.
 
 ## Download
 
-Get the latest builds from [Releases](../../releases/latest):
+Get the builds from [Releases](../../releases) ("latest build" is updated on every change):
 
 * `Bookscan-Setup.exe`: Windows installer
 * `Bookscan-linux-x86_64.tar.gz` or `Bookscan-x86_64.AppImage`: Linux

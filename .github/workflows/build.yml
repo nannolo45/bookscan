@@ -10,8 +10,28 @@ on:
 permissions:
   contents: write
 
+env:
+  # Builds go straight into a GitHub release (no artifact storage needed):
+  # "latest" for pushes to main, the tag's own release for v* tags.
+  RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'latest' }}
+  GH_TOKEN: ${{ github.token }}
+
 jobs:
+  release:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Make sure the release exists
+        run: |
+          gh release view "$RELEASE" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+          gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            $([ "$RELEASE" = latest ] && echo --prerelease) \
+            --title "Bookscan $([ "$RELEASE" = latest ] && echo 'latest build' || echo "$RELEASE")" \
+            --notes "Downloads for Windows (Bookscan-Setup.exe), Linux (AppImage or tar.gz) and Android (Bookscan.apk). See the README for how to install."
+
   linux:
+    needs: release
+    if: always()
     runs-on: ubuntu-22.04   # older glibc, so the app runs on most distros (Fedora included)
     defaults: { run: { working-directory: desktop } }
     steps:
@@ -27,14 +47,13 @@ jobs:
       - name: Quick test of the pipeline
         run: bookscan examples -o /tmp/out -t Test && test -f "/tmp/out/Test.pdf" && test -f "/tmp/out/Test.epub"
       - run: python packaging/build.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bookscan-linux
-          path: |
-            desktop/dist/Bookscan-x86_64.AppImage
-            desktop/dist/Bookscan-linux-x86_64.tar.gz
+      - name: Upload to release
+        if: github.event_name != 'pull_request'
+        run: gh release upload "$RELEASE" dist/Bookscan-x86_64.AppImage dist/Bookscan-linux-x86_64.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
 
   windows:
+    needs: release
+    if: always()
     runs-on: windows-latest
     defaults: { run: { working-directory: desktop } }
     steps:
@@ -52,33 +71,24 @@ jobs:
       - run: python packaging/build.py
       - name: Installer
         run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging\windows.iss'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bookscan-windows
-          path: desktop/dist/Bookscan-Setup.exe
+      - name: Upload to release
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: gh release upload "$RELEASE" dist/Bookscan-Setup.exe --clobber --repo "$GITHUB_REPOSITORY"
 
   android:
+    needs: release
+    if: always()
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: android } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
-      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - run: ./gradlew --no-daemon assembleRelease
       - run: cp app/build/outputs/apk/release/app-release.apk Bookscan.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bookscan-android
-          path: android/Bookscan.apk
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, android]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { path: files, merge-multiple: true }
-      - name: Publish release
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "${{ github.ref_name }}" files/* --repo "${{ github.repository }}" --title "Bookscan ${{ github.ref_name }}" --notes "Downloads for Windows, Linux and Android. See the README for how to install."
+      - name: Upload to release
+        if: github.event_name != 'pull_request'
+        run: gh release upload "$RELEASE" Bookscan.apk --clobber --repo "$GITHUB_REPOSITORY"

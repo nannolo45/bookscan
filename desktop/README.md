@@ -19,9 +19,9 @@ Everything runs on your own computer. Nothing is uploaded anywhere.
 
 ## Install
 
-**Windows 11:** download `Bookscan-Setup.exe` from the [latest release](../../releases/latest) and run it. Everything is included (Tesseract too). Windows may warn that the publisher is unknown: choose "More info → Run anyway".
+**Windows 11:** download `Bookscan-Setup.exe` from [Releases](../../releases) and run it. Everything is included (Tesseract too). Windows may warn that the publisher is unknown: choose "More info → Run anyway".
 
-**Linux (Fedora, Ubuntu, …):** download `Bookscan-linux-x86_64.tar.gz` from the [latest release](../../releases/latest), unpack it and run `./install-linux.sh`. Bookscan then appears in your app menu. Or use `Bookscan-x86_64.AppImage`: make it executable and double-click it (on Fedora, if it doesn't start, run it once with `--appimage-extract-and-run` or install `fuse-libs`).
+**Linux (Fedora, Ubuntu, …):** download `Bookscan-linux-x86_64.tar.gz` from [Releases](../../releases), unpack it and run `./install-linux.sh`. Bookscan then appears in your app menu. Or use `Bookscan-x86_64.AppImage`: make it executable and double-click it (on Fedora, if it doesn't start, run it once with `--appimage-extract-and-run` or install `fuse-libs`).
 
 The app opens in its own window using Edge (Windows) or Chrome/Chromium if installed (Linux); otherwise it opens in your normal browser.
 
