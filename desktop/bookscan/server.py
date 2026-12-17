@@ -20,6 +20,7 @@ import re
 import secrets
 import shutil
 import socket
+import sys
 import threading
 import uuid
 import webbrowser
@@ -251,6 +252,11 @@ def main(argv=None) -> None:
                                   "(e.g. a Tailscale name like http://my-pc:8765)")
     ap.add_argument("--new-token", action="store_true", help="make a new token (unpairs existing phones)")
     a = ap.parse_args(argv)
+    if not os.environ.get("BOOKSCAN_PORT") and "--port" not in (argv or sys.argv):
+        # Only an address was given: listen on the port it names.
+        from urllib.parse import urlparse
+        if a.url and urlparse(a.url).port:
+            a.port = urlparse(a.url).port
     if a.new_token and CONFIG.exists():
         CONFIG.unlink()
     TOKEN = load_token()
