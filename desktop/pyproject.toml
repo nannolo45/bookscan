@@ -1,6 +1,6 @@
 [project]
 name = "bookscan"
-version = "0.1.0"
+version = "0.2.0"
 description = "Turn photos of book pages into a searchable PDF and an editable digital book (Markdown, HTML, EPUB)."
 requires-python = ">=3.10"
 dependencies = [
