@@ -8,8 +8,9 @@ services:
     image: bookscan-server:latest
     container_name: bookscan
     restart: unless-stopped
-    ports:
-      - "8765:8765"
+    # Uses the NAS's own network directly: the server answers on port 8765 of the NAS
+    # (some UGOS Pro setups don't publish mapped ports). To change the port, set BOOKSCAN_PORT.
+    network_mode: host
     environment:
       # The address your phone uses to reach the NAS. Put your NAS's IP here.
       BOOKSCAN_URL: "http://192.168.1.50:8765"
