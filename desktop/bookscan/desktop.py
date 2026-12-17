@@ -23,6 +23,7 @@ from . import __version__, extract_docling
 from .pipeline import Job, run, safe_name
 from .preprocess import IMAGE_EXTS
 from .remote import Remote
+from .versions import VersionOptions, make_version
 from .tools import app_data_dir
 
 DATA = app_data_dir()
@@ -83,7 +84,24 @@ def book_info(d: Path) -> dict:
     ph = photos(d)
     return {"id": d.name, "title": m["title"], "lang": m.get("lang", "eng"), "pages": [p.name for p in ph],
             "done": (d / "output" / ".done").exists(), "files": outputs(d),
-            "running": PROGRESS.get(d.name, {}).get("state") == "running"}
+            "running": PROGRESS.get(d.name, {}).get("state") == "running", "versions": versions(d)}
+
+
+def versions(d: Path) -> list[dict]:
+    root = d / "output" / "versions"
+    res = []
+    for v in sorted(root.iterdir()) if root.exists() else []:
+        info = v / "version.json"
+        if not info.exists():
+            continue
+        vi = json.loads(info.read_text(encoding="utf-8"))
+        files = {}
+        for f in sorted(v.iterdir()):
+            kind = {".epub": "epub", ".pdf": "pdf", ".html": "html", ".md": "md"}.get(f.suffix.lower())
+            if kind and kind in vi.get("formats", [kind]):
+                files[kind] = f"versions/{v.name}/{f.name}"
+        res.append({"slug": v.name, "name": vi["name"], "files": files})
+    return res
 
 
 def renumber(d: Path, order: list[str]) -> None:
@@ -288,6 +306,29 @@ def digitize(bid):
 
     threading.Thread(target=work, daemon=True).start()
     return jsonify(ok=True)
+
+
+@app.post("/api/books/<bid>/version")
+def new_version(bid):
+    """Make another version of a digitized book (no images, other table styles...) without rescanning."""
+    d = book_dir(bid)
+    digital = d / "output" / "digital"
+    if not (digital / "book.md").exists():
+        abort(400)
+    body = request.get_json(force=True) or {}
+    tables = body.get("tables", "both")
+    if tables not in ("table", "image", "both"):
+        abort(400)
+    formats = tuple(f for f in body.get("formats", ["epub", "pdf"]) if f in ("epub", "html", "md", "pdf")) or ("epub",)
+    opts = VersionOptions(images=bool(body.get("images", True)), tables=tables, formats=formats)
+    m = meta(d)
+    out = d / "output" / "versions" / opts.slug()
+    try:
+        make_version(digital, out, m["title"], m.get("lang", "eng"), opts)
+    except Exception as e:
+        return jsonify(error=str(e)), 500
+    (out / "version.json").write_text(json.dumps({"name": opts.name(), "formats": list(formats)}), encoding="utf-8")
+    return jsonify(book_info(d))
 
 
 @app.get("/api/books/<bid>/progress")

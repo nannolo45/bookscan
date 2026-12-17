@@ -36,6 +36,7 @@ class Block:
     box: tuple[int, int, int, int]
     paragraphs: list[list[Line]] = field(default_factory=list)
     image: str | None = None
+    table: list[list[str]] | None = None
 
 
 def run_tesseract(image_path: Path, languages: str) -> list[dict]:
@@ -102,6 +103,70 @@ def _merge_boxes(boxes, gap):
     return sorted(boxes, key=lambda b: (b[1], b[0]))
 
 
+def _line_positions(mask: np.ndarray, axis: int, min_frac: float) -> list[int]:
+    """Centres of long straight lines in a binary mask (axis 1 = horizontal lines)."""
+    length = mask.shape[axis]
+    prof = (mask > 0).sum(axis=axis)
+    hits = np.where(prof >= min_frac * length)[0]
+    groups: list[list[int]] = []
+    for i in hits:
+        if groups and i - groups[-1][-1] <= 3:
+            groups[-1].append(int(i))
+        else:
+            groups.append([int(i)])
+    return [int(sum(g) / len(g)) for g in groups]
+
+
+def find_table(img: np.ndarray, region, words: list[dict]) -> list[list[str]] | None:
+    """If the region is a ruled table (a grid of lines), read it into rows of cell texts."""
+    x0, y0, x1, y1 = region
+    crop = img[y0:y1, x0:x1]
+    if crop.size == 0:
+        return None
+    gray = crop if crop.ndim == 2 else cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    ink = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 25, 12)
+    h, w = ink.shape
+    horiz = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(20, w // 3), 1)))
+    vert = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(15, h // 4))))
+    ys = _line_positions(horiz, 1, 0.5)
+    xs = _line_positions(vert, 0, 0.5)
+    if len(ys) < 3 or len(xs) < 2:
+        return None
+    if len(xs) == 2 or xs[0] > 0.1 * w:  # outer frame only or no left border: still need column splits
+        if len(xs) < 3:
+            return None
+    cells: dict[tuple[int, int], list[dict]] = {}
+    for r in words:
+        if not r["text"].strip() or r["conf"] < 0:
+            continue
+        cx = r["left"] + r["width"] / 2 - x0
+        cy = r["top"] + r["height"] / 2 - y0
+        ri = next((i for i in range(len(ys) - 1) if ys[i] <= cy < ys[i + 1]), None)
+        ci = next((i for i in range(len(xs) - 1) if xs[i] <= cx < xs[i + 1]), None)
+        if ri is not None and ci is not None:
+            cells.setdefault((ri, ci), []).append(r)
+    rows = []
+    for ri in range(len(ys) - 1):
+        row = []
+        for ci in range(len(xs) - 1):
+            ws = sorted(cells.get((ri, ci), []), key=lambda r: (r["top"] // 10, r["left"]))
+            row.append(" ".join(r["text"] for r in ws))
+        if any(row):
+            rows.append(row)
+    if len(rows) < 2 or sum(1 for row in rows for c in row if c) < 3:
+        return None
+    return rows
+
+
+def table_markdown(rows: list[list[str]]) -> str:
+    def cell(t):
+        return t.replace("|", "\\|").strip() or " "
+    lines = ["| " + " | ".join(cell(c) for c in rows[0]) + " |",
+             "|" + "|".join("---" for _ in rows[0]) + "|"]
+    lines += ["| " + " | ".join(cell(c) for c in r) + " |" for r in rows[1:]]
+    return "\n".join(lines)
+
+
 def _inside(box, region, frac=0.6) -> bool:
     x0, y0, x1, y1 = box
     ix = max(0, min(x1, region[2]) - max(x0, region[0]))
@@ -166,7 +231,11 @@ def blocks_to_markdown(blocks: list[Block], body_height: float) -> str:
     out = []
     for b in blocks:
         if b.kind == "figure":
-            out.append(f"![]({b.image})")
+            if b.table:
+                # Tables are kept both ways; versions can show either or both.
+                out.append(f"<!-- table -->\n\n![Table]({b.image})\n\n{table_markdown(b.table)}\n\n<!-- /table -->")
+            else:
+                out.append(f"![]({b.image})")
             continue
         for lines in b.paragraphs:
             text = _join_lines(lines)
@@ -197,10 +266,11 @@ def extract_page(page_img: Path, languages: str, images_dir: Path, page_no: int,
     for b in blocks:
         if b.kind == "figure":
             n += 1
+            b.table = find_table(img, b.box, words)
             x0, y0, x1, y1 = b.box
             pad = 6
             crop = img[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad]
-            name = f"p{page_no:03d}_fig{n}.png"
+            name = f"p{page_no:03d}_{'table' if b.table else 'fig'}{n}.png"
             cv2.imencode(".png", crop)[1].tofile(str(images_dir / name))
             b.image = f"images/{name}"
     heights = [ln.height for b in blocks if b.kind == "text" for p in b.paragraphs for ln in p]

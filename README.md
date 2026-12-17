@@ -6,6 +6,8 @@ Turn a printed book into a digital one: photograph the pages, and get
 * an **EPUB** for phones and e-readers,
 * **HTML and Markdown** with the text as real text and every picture, map and diagram as its own image.
 
+Once a book is digitized you can make other versions of it without rescanning, for example text only, or with tables as text or as pictures.
+
 Made for digitizing wargame rulebooks and other illustrated books.
 
 | | |

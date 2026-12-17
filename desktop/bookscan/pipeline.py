@@ -95,10 +95,16 @@ def run(job: Job, log=print) -> dict[str, Path]:
     results["md"] = md
 
     log("4/4 Writing HTML and EPUB")
+    # book.md is the master (tables kept as text and picture); the main HTML/EPUB
+    # are made from a clean copy of it. Other versions: see versions.py.
+    from .versions import VersionOptions, transform
+    view = text_dir / "book.view.md"
+    view.write_text(transform(md.read_text(encoding="utf-8"), VersionOptions()), encoding="utf-8")
     if "html" in job.outputs:
-        results["html"] = to_html(md, job.title)
+        results["html"] = to_html(view, job.title).rename(text_dir / "book.html")
     if "epub" in job.outputs:
         lang = LANG_CODES.get(job.languages.split("+")[0], "en")
-        results["epub"] = to_epub(md, out / f"{safe_name(job.title)}.epub", job.title, lang)
+        results["epub"] = to_epub(view, out / f"{safe_name(job.title)}.epub", job.title, lang)
+    view.unlink()
     log(f"Done in {time.time() - t0:.0f}s")
     return results

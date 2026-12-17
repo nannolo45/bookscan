@@ -8,7 +8,32 @@ from .pipeline import Job, run
 from .preprocess import PrepOptions
 
 
+def version_main(argv) -> None:
+    from .versions import VersionOptions, make_version
+    ap = argparse.ArgumentParser(prog="bookscan version",
+                                 description="Make another version of a book that is already digitized.")
+    ap.add_argument("book", type=Path, help="the book's output folder (the one holding digital/book.md)")
+    ap.add_argument("--no-images", action="store_true", help="leave out pictures, maps and diagrams")
+    ap.add_argument("--tables", choices=["table", "image", "both"], default="both",
+                    help="tables as real tables, as pictures, or both (default)")
+    ap.add_argument("--formats", default="epub,html,md,pdf", help="comma list of epub, html, md, pdf")
+    ap.add_argument("-t", "--title", default=None)
+    ap.add_argument("-l", "--lang", default="en", help="language code for the EPUB (en, it, ...)")
+    a = ap.parse_args(argv)
+    opts = VersionOptions(images=not a.no_images, tables=a.tables, formats=tuple(a.formats.split(",")))
+    digital = a.book / "digital" if (a.book / "digital" / "book.md").exists() else a.book
+    out = a.book / "versions" / opts.slug()
+    res = make_version(digital, out, a.title or a.book.name, a.lang, opts)
+    print(f"Version: {opts.name()}")
+    for kind, path in res.items():
+        print(f"  {kind:5s} {path}")
+
+
 def main(argv=None) -> None:
+    import sys
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "version":
+        return version_main(argv[1:])
     ap = argparse.ArgumentParser(
         prog="bookscan",
         description="Turn photos of book pages into a searchable PDF, Markdown, HTML and EPUB.")

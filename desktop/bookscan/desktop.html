@@ -59,6 +59,10 @@ select,input[type=text],input[type=password]{height:44px;border:1px solid var(--
 .viewer .scroll img{max-width:100%;border-radius:4px;border:1px solid var(--line)}
 .export{padding:16px;display:flex;flex-direction:column;gap:10px;align-self:start}
 .export a.btn{justify-content:flex-start;text-decoration:none;color:var(--ink)}
+.sep{border:0;border-top:1px solid var(--line);margin:8px 0;width:100%}
+.export .label{margin:4px 0 0}.export .chips button{height:32px;padding:0 10px;font-size:13px}
+.ver{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--line)}
+.btn.small{height:32px;padding:0 10px;font-size:13px;text-decoration:none;color:var(--ink)}
 .export small{color:var(--muted);font-size:12px;margin-left:auto}
 .choice{display:flex;gap:12px;padding:14px;cursor:pointer;align-items:flex-start}
 .choice+.choice{border-top:1px solid var(--line)}
@@ -106,6 +110,7 @@ const api = async (method, url, body) => {
   return r.status === 204 ? null : r.json();
 };
 let S = {settings:{}, books:[], langs:{}}, view = {name:'library'}, poll = null, tab = 'text';
+let ver = {images:true, tables:'both', formats:['epub','pdf'], busy:false, msg:''};
 
 function applyTheme() {
   const t = S.settings.theme;
@@ -239,6 +244,19 @@ function render() {
           ${dl('pdf', 'PDF', 'searchable')}${dl('epub', 'EPUB', 'e-reader')}${dl('html', 'HTML', 'web page')}${dl('md', 'Markdown', 'editable text')}
           <button class="btn primary" onclick="api('POST','/api/books/${b.id}/open-folder')">${I.folder} Open folder</button>
           <span class="muted">The folder also has the images and the cleaned page scans.</span>
+          <hr class="sep">
+          <b>Make another version</b>
+          <span class="muted">Made from the saved book, no rescanning.</span>
+          <div class="label">Pictures</div>
+          <div class="chips">${[[true,'Keep'],[false,'Text only']].map(([k, n]) => `<button class="${ver.images === k ? 'on' : ''}" onclick="ver.images=${k};render()">${n}</button>`).join('')}</div>
+          <div class="label">Tables</div>
+          <div class="chips">${[['table','As text'],['image','As pictures'],['both','Both']].map(([k, n]) => `<button class="${ver.tables === k ? 'on' : ''}" onclick="ver.tables='${k}';render()">${n}</button>`).join('')}</div>
+          <div class="label">Files</div>
+          <div class="chips">${[['epub','EPUB'],['pdf','PDF'],['html','HTML'],['md','Markdown']].map(([k, n]) => `<button class="${ver.formats.includes(k) ? 'on' : ''}" onclick="toggleFmt('${k}')">${n}</button>`).join('')}</div>
+          <button class="btn primary" ${ver.busy || !ver.formats.length ? 'disabled' : ''} onclick="makeVersion()">${ver.busy ? I.spin + ' Making…' : 'Make version'}</button>
+          ${ver.msg ? `<span class="bad">${esc(ver.msg)}</span>` : ''}
+          ${(b.versions || []).map(x => `<div class="ver"><b>${esc(x.name[0].toUpperCase() + x.name.slice(1))}</b><div class="chips">${Object.entries(x.files).map(([k, rel]) =>
+            `<a class="btn small" href="${base}${encodeURI(rel)}?dl=1">${{epub:'EPUB',pdf:'PDF',html:'HTML',md:'Markdown'}[k]}</a>`).join('')}</div></div>`).join('')}
         </div>
       </div>`;
     const fr = a.querySelector('iframe');
@@ -257,7 +275,7 @@ function render() {
       <select onchange="saveSet({lang:this.value})">${Object.entries(S.langs).map(([k, n]) => `<option value="${k}" ${k === s.lang ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <div class="label">Where to process books</div>
       <div class="card" style="max-width:520px">
-        <label class="choice"><input type="radio" name="proc" ${s.processing !== 'server' ? 'checked' : ''} onchange="saveSet({processing:'local'})"><span><b>On this computer</b><br><span class="muted">${S.engine === 'docling' ? 'Best layout engine installed: tables are rebuilt.' : 'Built-in engine: tables are kept as pictures.'}</span></span></label>
+        <label class="choice"><input type="radio" name="proc" ${s.processing !== 'server' ? 'checked' : ''} onchange="saveSet({processing:'local'})"><span><b>On this computer</b><br><span class="muted">${S.engine === 'docling' ? 'Best layout engine installed: tables are rebuilt.' : 'Built-in engine: ruled tables are rebuilt as text, other tables kept as pictures.'}</span></span></label>
         <label class="choice"><input type="radio" name="proc" ${s.processing === 'server' ? 'checked' : ''} onchange="saveSet({processing:'server'})"><span><b>On my server</b><br><span class="muted">Your NAS or another computer running bookscan-server does the work.</span></span></label>
       </div>
       ${s.processing === 'server' ? `<div class="form" style="margin-top:16px">
@@ -267,6 +285,20 @@ function render() {
         <span class="muted">Both are shown in the server's log when it starts.</span></div>` : ''}
       <p class="muted" style="margin-top:28px">Bookscan ${esc(S.version)}</p>`;
   }
+}
+
+function toggleFmt(k) {
+  ver.formats = ver.formats.includes(k) ? ver.formats.filter(x => x !== k) : [...ver.formats, k];
+  render();
+}
+
+async function makeVersion() {
+  const id = view.book.id;
+  ver.busy = true; ver.msg = ''; render();
+  try { const b = await api('POST', `/api/books/${id}/version`, {images:ver.images, tables:ver.tables, formats:ver.formats});
+    if (view.book && view.book.id === id) view.book = b; }
+  catch (e) { ver.msg = 'Could not make this version: ' + e.message.replace(/<[^>]+>/g, ' ').trim().slice(0, 200); }
+  ver.busy = false; render();
 }
 
 function wireDrag() {

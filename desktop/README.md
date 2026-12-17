@@ -48,7 +48,21 @@ digital/book.md        editable text with images
 digital/book.html      the same, ready to open in a browser
 digital/images/        every picture, map and diagram
 pages/                 the cleaned page images
+versions/              other versions you made (see below)
 ```
+
+## Other versions of a book
+
+The saved book keeps every table twice (as a real table and as a picture), so you can make
+other versions later without scanning again: text only with no pictures, tables as text,
+tables as pictures, or both. In the desktop app use **Make another version** on the book's
+page; on the phone, **Make another version** under Export. From the command line or on the NAS:
+
+```
+bookscan version "My Rulebook_digital" --no-images --tables table --formats epub,pdf
+```
+
+Each version goes in its own folder under `versions/`.
 
 ## Taking good photos
 
@@ -66,7 +80,7 @@ pages/                 the cleaned page images
 |---|---|---|
 | Text, headings, paragraphs | yes | yes, better on complex layouts |
 | Pictures, maps, diagrams as images | yes | yes |
-| Tables | kept as images | rebuilt as real tables |
+| Tables | ruled tables rebuilt as real tables, others kept as images | rebuilt as real tables |
 | Sidebars, boxed rules, captions | ok | good |
 | Speed (CPU) | seconds per page | 5 to 20 s per page |
 

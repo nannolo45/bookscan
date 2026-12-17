@@ -412,6 +412,8 @@ fun ResultScreen(vm: BookViewModel, book: Book) {
     val out = book.outDir
     val files = remember(book) { out.listFiles()?.toList().orEmpty() }
     fun find(ext: String) = files.firstOrNull { it.name.endsWith(ext) && !it.name.startsWith("page_") && !it.name.startsWith("book.") }
+    var showVersions by remember { mutableStateOf(false) }
+    if (showVersions) VersionsDialog(book) { showVersions = false }
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         TopAppBar(
@@ -461,8 +463,69 @@ fun ResultScreen(vm: BookViewModel, book: Book) {
                 ExportButton("EPUB", "e-reader", Modifier.weight(1f)) { find(".epub")?.let { share(context, it) } }
                 ExportButton("HTML", "+ images", Modifier.weight(1f)) { find(".zip")?.let { share(context, it) } }
             }
+            if (Versions.hasMaster(book)) TextButton({ showVersions = true }, Modifier.fillMaxWidth()) {
+                Text("Make another version (text only, tables…)")
+            }
         }
     }
+}
+
+/** Other versions of the book (text only, tables as text or pictures), made without rescanning. */
+@Composable
+fun VersionsDialog(book: Book, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var images by remember { mutableStateOf(true) }
+    var tables by remember { mutableStateOf("both") }
+    var formats by remember { mutableStateOf(setOf("epub", "html")) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var made by remember { mutableStateOf(Versions.list(book)) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text("Make another version") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Made from the saved book, no rescanning.", color = Muted, fontSize = 13.sp)
+                Text("Pictures", fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(images, { images = true }, { Text("Keep") })
+                    FilterChip(!images, { images = false }, { Text("Text only") })
+                }
+                Text("Tables", fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((k, label) in listOf("table" to "As text", "image" to "Pictures", "both" to "Both"))
+                        FilterChip(tables == k, { tables = k }, { Text(label) })
+                }
+                Text("Files", fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((k, label) in listOf("epub" to "EPUB", "html" to "HTML", "md" to "Markdown"))
+                        FilterChip(k in formats, { formats = if (k in formats) formats - k else formats + k }, { Text(label) })
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                for (v in made) {
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Line)
+                    Text(v.name.replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (f in v.files) OutlinedButton({ share(context, f) }, shape = RoundedCornerShape(10.dp)) {
+                            Text(when (f.extension) { "epub" -> "EPUB"; "zip" -> "HTML"; else -> "Markdown" }, color = Ink)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button({
+                busy = true; error = null
+                scope.launch {
+                    runCatching { withContext(Dispatchers.IO) { Versions.make(book, VersionOptions(images, tables, formats)) } }
+                        .onFailure { error = "Could not make this version: ${it.message}" }
+                    made = Versions.list(book); busy = false
+                }
+            }, enabled = !busy && formats.isNotEmpty()) { Text(if (busy) "Making…" else "Make version") }
+        },
+        dismissButton = { TextButton(onClose, enabled = !busy) { Text("Close") } },
+    )
 }
 
 @Composable
@@ -476,7 +539,7 @@ fun ExportButton(title: String, sub: String, modifier: Modifier, onClick: () -> 
 }
 
 private fun mimeOf(f: File) = when (f.extension.lowercase()) {
-    "pdf" -> "application/pdf"; "epub" -> "application/epub+zip"; "zip" -> "application/zip"; else -> "*/*"
+    "pdf" -> "application/pdf"; "epub" -> "application/epub+zip"; "zip" -> "application/zip"; "md" -> "text/markdown"; else -> "*/*"
 }
 
 fun share(context: Context, file: File) {
