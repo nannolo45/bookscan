@@ -5,7 +5,8 @@ Steps for each photo:
   2. find the page outline and undo the perspective (so a photo taken at an
      angle becomes a flat rectangle)
   3. optionally split a two-page spread into left and right pages
-  4. even out the lighting so the paper is white and shadows disappear
+  4. straighten text lines that curve because the page wasn't flat
+  5. even out the lighting so the paper is white and shadows disappear
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ class PrepOptions:
     enhance: str = "color"         # "color", "gray", "bw" or "none"
     page_width_mm: float = 210.0   # real width of one page, used to set the DPI
     rotate: int = 0                # extra rotation in degrees (0, 90, 180, 270)
+    dewarp: bool = True            # straighten curved text lines (pages not pressed flat)
 
 
 def list_images(folder: Path) -> list[Path]:
@@ -182,6 +184,96 @@ def deskew(img: np.ndarray, max_angle: float = 5.0) -> np.ndarray:
     return cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
+# ---------------------------------------------------------------------- dewarp
+
+def _text_lines(gray):
+    """Line-shaped blobs of text: (x samples, y samples) for each line."""
+    h, w = gray.shape
+    ink = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 12)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(ink, 8)
+    hs = st[1:, cv2.CC_STAT_HEIGHT]
+    ws = st[1:, cv2.CC_STAT_WIDTH]
+    area = st[1:, cv2.CC_STAT_AREA]
+    small = (hs >= 5) & (hs <= h * 0.03) & (ws <= h * 0.05) & (area >= 12)
+    if small.sum() < 50:
+        return [], 0
+    xh = float(np.median(hs[small]))
+    keep = np.zeros(n, np.uint8); keep[1:][small] = 255
+    chars = keep[lab]
+    k = max(3, int(xh * 1.2))
+    lines = cv2.morphologyEx(chars, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (k * 2 + 1, 1)))
+    lines = cv2.morphologyEx(lines, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (k, 1)))
+    n2, lab2, st2, _ = cv2.connectedComponentsWithStats(lines, 8)
+    out = []
+    step = max(4, int(xh))
+    for i in range(1, n2):
+        x, y, bw, bh, area = st2[i]
+        if bw < 8 * xh or bh > 3.5 * xh or bh < 0.5 * xh:
+            continue
+        sub = (lab2[y:y + bh, x:x + bw] == i)
+        cols = np.arange(0, bw, step)
+        rows = np.arange(bh, dtype=np.float32)[:, None]
+        cnt = sub[:, cols].sum(0)
+        ok = cnt > 0
+        if ok.sum() < 5:
+            continue
+        mid = (sub[:, cols] * rows).sum(0)[ok] / cnt[ok]
+        out.append((x + cols[ok].astype(np.float32), y + mid.astype(np.float32)))
+    return out, xh
+
+def _basis(xn, yn):
+    # Only terms that change with x: a shared, smooth bend of the text lines.
+    return np.stack([xn, xn**2, xn**3, xn*yn, xn**2*yn, xn**3*yn, xn*yn**2, xn**2*yn**2, xn**3*yn**2], -1)
+
+def dewarp(img: np.ndarray, work_width: int = 1600) -> np.ndarray:
+    """Straighten text lines that bend because the page was not flat (curl near the
+    spine, a wavy page). Fits one smooth vertical shift over the page from the
+    lines of text and undoes it; pages with too little text are left as they are."""
+    h, w = img.shape[:2]
+    s = work_width / w
+    small = cv2.resize(img, (work_width, int(h * s)), interpolation=cv2.INTER_AREA)
+    gray = small if small.ndim == 2 else cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    sh, sw = gray.shape
+    lines, xh = _text_lines(gray)
+    if len(lines) < 6:
+        return img
+    nb = 9
+    L = len(lines)
+    A, b = [], []
+    for i, (xs, ys) in enumerate(lines):
+        xn, yn = xs / sw - 0.5, ys / sh - 0.5
+        row = np.zeros((len(xs), nb + L), np.float32)
+        row[:, :nb] = _basis(xn, yn)
+        row[:, nb + i] = 1
+        A.append(row); b.append(ys)
+    A = np.vstack(A); b = np.concatenate(b)
+    sel = np.ones(len(b), bool)
+    for _ in range(3):
+        As, bs = A[sel], b[sel]
+        reg = np.zeros(A.shape[1]); reg[:nb] = 1e-5 * len(bs)
+        coef = np.linalg.solve(As.T @ As + np.diag(reg), As.T @ bs)
+        r = b - A @ coef
+        sel = np.abs(r) < max(2.5 * r[sel].std(), 1.0)
+    # how much straighter does it make the lines?
+    before = np.concatenate([ys - ys.mean() for _, ys in lines])
+    after = r
+    gain = before[sel].std() / max(after[sel].std(), 1e-3)
+    allx = np.concatenate([l[0] for l in lines]); ally = np.concatenate([l[1] for l in lines])
+    yy, xx = np.mgrid[0:sh:8, 0:sw:8].astype(np.float32)
+    xc = np.clip(xx, allx.min(), allx.max()); yc = np.clip(yy, ally.min(), ally.max())
+    disp = _basis(xc / sw - 0.5, yc / sh - 0.5) @ coef[:nb]
+    disp -= np.median(disp)
+    disp = np.clip(disp, -0.04 * sh, 0.04 * sh)
+    if gain < 1.3 or before[sel].std() < 0.25 * xh:
+        return img  # already flat enough
+    # full-size map: source y = y + d(x, y)
+    disp_full = cv2.resize(disp, (w, h), interpolation=cv2.INTER_CUBIC) / s
+    mx = np.tile(np.arange(w, dtype=np.float32), (h, 1))
+    my = np.arange(h, dtype=np.float32)[:, None] + disp_full
+    out = cv2.remap(img, mx, my.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return out
+
+
 # --------------------------------------------------------------------- enhance
 
 def flatten_lighting(img: np.ndarray) -> np.ndarray:
@@ -259,7 +351,7 @@ def prepare_photo(path: Path, opts: PrepOptions) -> list[np.ndarray]:
         if quad is not None:
             img = warp_to_quad(img, quad)
     pages = split_spread(img, opts.split)
-    return [enhance(deskew(p), opts.enhance) for p in pages]
+    return [enhance(dewarp(deskew(p)) if opts.dewarp else deskew(p), opts.enhance) for p in pages]
 
 
 def save_page(img: np.ndarray, path: Path, page_width_mm: float) -> None:

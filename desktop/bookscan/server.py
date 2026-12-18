@@ -30,7 +30,8 @@ from urllib.parse import quote
 
 from flask import Response, Flask, abort, jsonify, request, send_file
 
-from . import __version__, extract_docling
+from . import __version__
+from .pipeline import choose_engine
 from .pipeline import Job, run
 
 CONFIG = Path.home() / ".bookscan" / "server.json"
@@ -108,7 +109,7 @@ code{{background:#f1efe9;padding:.15rem .4rem;border-radius:4px;word-break:break
 
 @app.get("/")
 def home():
-    engine = "Docling (tables rebuilt)" if extract_docling.available() else "basic"
+    engine = choose_engine(os.environ.get("BOOKSCAN_ENGINE", "auto"))
     return PAGE.format(body=f"<h1>Bookscan server is running</h1><p>Version {__version__}, engine: {engine}.</p>"
                             "<p>To pair your phone open <code>/pair?token=YOUR-TOKEN</code> on this address "
                             "(the token is <code>BOOKSCAN_TOKEN</code> in docker-compose.yml, also shown in the server's log), "
@@ -122,7 +123,7 @@ def favicon():
 
 @app.get("/api/ping")
 def ping():
-    engine = "docling" if extract_docling.available() else "basic"
+    engine = choose_engine(os.environ.get("BOOKSCAN_ENGINE", "auto"))
     return jsonify(app="bookscan", version=__version__, engine=engine)
 
 
@@ -265,7 +266,7 @@ def main(argv=None) -> None:
         WORK = Path(os.environ["BOOKSCAN_DATA"]) / "jobs"
     WORK.mkdir(parents=True, exist_ok=True)
     threading.Thread(target=worker, daemon=True).start()
-    engine = "Docling" if extract_docling.available() else "basic (pip install docling for better tables)"
+    engine = choose_engine(os.environ.get("BOOKSCAN_ENGINE", "auto"))
     print(f"Bookscan server {__version__} on {PUBLIC_URL}  · engine: {engine}")
     print(f"Pair your phone: open {PUBLIC_URL}/pair?token={quote(TOKEN, safe='')} in a browser,")
     print("or in the app enter the server address and token, or scan this code:")

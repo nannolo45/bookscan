@@ -13,14 +13,13 @@ import subprocess
 import sys
 import threading
 import uuid
-from io import BytesIO
 from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_file
 from PIL import Image, ImageOps
 
-from . import __version__, extract_docling
-from .pipeline import Job, run, safe_name
+from . import __version__
+from .pipeline import Job, choose_engine, run, safe_name
 from .preprocess import IMAGE_EXTS
 from .remote import Remote
 from .versions import VersionOptions, make_version
@@ -128,7 +127,7 @@ def state():
     books.sort(key=lambda b: (BOOKS / b["id"] / "meta.json").stat().st_mtime, reverse=True)
     s = settings()
     return jsonify(settings=s, books=books, langs=LANGS, version=__version__, folder=str(DATA),
-                   engine="docling" if extract_docling.available() else "basic")
+                   engine=choose_engine("auto"))
 
 
 @app.post("/api/settings")

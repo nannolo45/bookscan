@@ -33,6 +33,15 @@ def safe_name(title: str) -> str:
     return re.sub(r"[^\w\- ]", "", title).strip() or "Book"
 
 
+def choose_engine(requested: str = "auto") -> str:
+    """The built-in engine is the default: on photographed pages it reads columns in the
+    right order and keeps the text that Docling's layout model drops or mangles.
+    Docling is used only when asked for (BOOKSCAN_ENGINE=docling) and installed."""
+    if requested == "docling" and extract_docling.available():
+        return "docling"
+    return "basic"
+
+
 def run(job: Job, log=print) -> dict[str, Path]:
     t0 = time.time()
     out = Path(job.out_dir)
@@ -81,9 +90,7 @@ def run(job: Job, log=print) -> dict[str, Path]:
         log(f"Done in {time.time() - t0:.0f}s")
         return results
 
-    engine = job.engine
-    if engine == "auto":
-        engine = "docling" if extract_docling.available() else "basic"
+    engine = choose_engine(job.engine)
     log(f"3/4 Finding headings, pictures and tables ({engine} engine)")
     text_dir = out / "digital"
     if text_dir.exists():

@@ -81,7 +81,34 @@ def find_figures(img: np.ndarray, words: list[dict]) -> list[tuple[int, int, int
         if ink[y:y + bh, x:x + bw].mean() < 0.02:
             continue
         boxes.append((x, y, x + bw, y + bh))
-    return _merge_boxes(boxes, gap=k * 2)
+    return [b for b in _merge_boxes(boxes, gap=k * 2) if not _junk_figure(img, gray, b, words)]
+
+
+def _junk_figure(img, gray, box, words) -> bool:
+    """Things that look like pictures but are not: the table or the next page showing at an
+    edge, a finger holding the book flat, or a patch of text the OCR found hard to read."""
+    h, w = gray.shape
+    x0, y0, x1, y1 = box
+    bw, bh = x1 - x0, y1 - y0
+    m = max(4, min(w, h) // 100)
+    at_edge = x0 <= m or y0 <= m or x1 >= w - m or y1 >= h - m
+    if at_edge and (bw * bh < 0.06 * w * h or max(bw / bh, bh / bw) > 6):
+        return True
+    # Mostly plain dark text on paper, all inside recognised words: it is text, not a picture.
+    region = gray[y0:y1, x0:x1]
+    dark = region < 140
+    if img.ndim == 3:
+        sat = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)[:, :, 1]
+        if (sat > 60).mean() > 0.15:
+            return False
+    if dark.mean() > 0.35:
+        return False  # solid artwork or photo
+    covered = np.zeros_like(dark)
+    for r in words:
+        if r["conf"] >= 0 and r["text"].strip():
+            wx, wy, ww, wh = r["left"] - x0, r["top"] - y0, r["width"], r["height"]
+            covered[max(0, wy):max(0, wy + wh), max(0, wx):max(0, wx + ww)] = True
+    return dark.sum() > 0 and (dark & covered).sum() / dark.sum() > 0.7
 
 
 def _merge_boxes(boxes, gap):
@@ -228,7 +255,7 @@ def _join_lines(lines: list[Line]) -> str:
 
 
 def blocks_to_markdown(blocks: list[Block], body_height: float) -> str:
-    out = []
+    out: list[str] = []
     for b in blocks:
         if b.kind == "figure":
             if b.table:
@@ -242,9 +269,16 @@ def blocks_to_markdown(blocks: list[Block], body_height: float) -> str:
             if not text:
                 continue
             h = float(np.median([ln.height for ln in lines]))
-            if len(lines) <= 2 and len(text) < 120 and h > 1.6 * body_height:
+            prev = out[-1] if out else ""
+            if (text[:1].islower() and prev and not prev.startswith(("#", "!", "<", "|"))
+                    and not re.search(r"[.!?:;]\W*$", prev)):
+                # A sentence carried over to the next column or block: one paragraph.
+                out[-1] = prev[:-1] + text if prev.endswith("-") else prev + " " + text
+                continue
+            heading_like = len(lines) <= 2 and len(text) < 120 and (text[:1].isupper() or text[:1].isdigit())
+            if heading_like and h > 1.6 * body_height:
                 out.append("## " + text)
-            elif len(lines) <= 2 and len(text) < 120 and h > 1.25 * body_height:
+            elif heading_like and h > 1.25 * body_height:
                 out.append("### " + text)
             elif re.fullmatch(r"[\divxlcIVXLC]{1,4}", text):
                 continue  # lone page number
@@ -253,7 +287,8 @@ def blocks_to_markdown(blocks: list[Block], body_height: float) -> str:
     return "\n\n".join(out)
 
 
-def extract_page(page_img: Path, languages: str, images_dir: Path, page_no: int, rows: list[dict] | None = None) -> str:
+def extract_page(page_img: Path, languages: str, images_dir: Path, page_no: int, rows: list[dict] | None = None,
+                 book_body: float | None = None) -> str:
     img = cv2.imdecode(np.fromfile(str(page_img), np.uint8), cv2.IMREAD_UNCHANGED)  # works with non-ASCII paths
     if img.ndim == 3 and img.shape[2] == 4:
         img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
@@ -275,6 +310,10 @@ def extract_page(page_img: Path, languages: str, images_dir: Path, page_no: int,
             b.image = f"images/{name}"
     heights = [ln.height for b in blocks if b.kind == "text" for p in b.paragraphs for ln in p]
     body = float(np.median(heights)) if heights else 20.0
+    if book_body:
+        # Compare with the whole book's body text, so a page of small print (an index)
+        # doesn't turn its slightly larger lines into headings.
+        body = max(body, book_body)
     return blocks_to_markdown(blocks, body)
 
 
@@ -282,10 +321,15 @@ def extract_book(pages: list[Path], out_dir: Path, languages: str, log=print, oc
     images_dir = out_dir / "images"
     images_dir.mkdir(parents=True, exist_ok=True)
     parts = []
+    book_body = None
+    if ocr_rows:
+        hs = [r["height"] for rows in ocr_rows for r in rows
+              if r["level"] == 5 and r["conf"] > 60 and len(r["text"].strip()) > 2]
+        book_body = float(np.median(hs)) if hs else None
     for i, p in enumerate(pages, 1):
         log(f"  laying out page {i}/{len(pages)}")
         rows = ocr_rows[i - 1] if ocr_rows else None
-        parts.append(f"<!-- page {i} -->\n\n" + extract_page(p, languages, images_dir, i, rows))
+        parts.append(f"<!-- page {i} -->\n\n" + extract_page(p, languages, images_dir, i, rows, book_body))
     md = out_dir / "book.md"
     md.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
     return md

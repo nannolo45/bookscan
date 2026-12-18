@@ -30,7 +30,7 @@ def extract_book(searchable_pdf: Path, out_dir: Path, languages: str, log=print)
     opts.table_structure_options.do_cell_matching = True
     opts.generate_picture_images = True
     opts.generate_table_images = True    # keep a picture of every table too
-    opts.images_scale = 2.0             # figures saved at about 144 dpi x2
+    opts.images_scale = 4.0             # pictures and tables saved at about 300 dpi
     converter = DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)})
     log("  running Docling layout analysis (first run downloads models)")
     result = converter.convert(searchable_pdf)

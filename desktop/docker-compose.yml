@@ -4,7 +4,7 @@ services:
     build:
       context: .
       args:
-        WITH_DOCLING: "true"      # "false" = smaller and faster, but tables stay images
+        WITH_DOCLING: "false"     # "true" adds the optional Docling engine (large, slow; worse on photos)
     image: bookscan-server:latest
     container_name: bookscan
     restart: unless-stopped
@@ -18,7 +18,7 @@ services:
       # Leave empty and the server makes a safe token, keeps it in ./data and prints it in the log.
       # If you set your own, use only letters and numbers.
       BOOKSCAN_TOKEN: ""
-      BOOKSCAN_ENGINE: "auto"     # auto | docling | basic
+      BOOKSCAN_ENGINE: "basic"    # basic (recommended) | docling
     volumes:
       - ./data:/data              # jobs, results and Docling's models live here
     deploy:
