@@ -13,6 +13,7 @@ services:
       BOOKSCAN_URL: "http://192.168.1.50:8790"   # your NAS's address and the same port
       BOOKSCAN_TOKEN: ""          # empty: the server makes one, keeps it in ./data and prints it in the log
       BOOKSCAN_ENGINE: "basic"
+      ANTHROPIC_API_KEY: ""       # optional: lets Claude read the words (more accurate, small cost per page)
     volumes:
       - ./data:/data
     deploy:

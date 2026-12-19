@@ -14,7 +14,7 @@ import java.util.zip.ZipInputStream
  * Talks to bookscan-server (desktop or NAS): uploads the pages, waits while the
  * server digitizes them, then downloads the PDF, EPUB and text+images.
  */
-class ServerClient(private val baseUrl: String, private val token: String) {
+class ServerClient(private val baseUrl: String, private val token: String, private val reader: String = "ocr") {
 
     data class Info(val version: String, val engine: String)
 
@@ -36,7 +36,7 @@ class ServerClient(private val baseUrl: String, private val token: String) {
             if (state !in setOf("queued", "processing", "done")) jobId = null
         }
         if (jobId == null) {
-            val body = JSONObject().put("title", book.title).put("lang", tesseractLang(book.language)).toString()
+            val body = JSONObject().put("title", book.title).put("lang", tesseractLang(book.language)).put("reader", reader).toString()
             jobId = JSONObject(request("POST", "/api/jobs", body.toByteArray(), "application/json").decodeToString())
                 .getString("id")
             pages.forEachIndexed { i, f ->

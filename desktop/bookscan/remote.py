@@ -49,8 +49,10 @@ class Remote:
     def ping(self) -> dict:
         return json.loads(self._req("GET", "/api/ping", timeout=10))
 
-    def digitize(self, photos: list[Path], out_dir: Path, title: str, lang: str, log=print) -> dict[str, Path]:
-        job = json.loads(self._req("POST", "/api/jobs", json.dumps({"title": title, "lang": lang}).encode(),
+    def digitize(self, photos: list[Path], out_dir: Path, title: str, lang: str, log=print,
+                 reader: str = "ocr") -> dict[str, Path]:
+        job = json.loads(self._req("POST", "/api/jobs",
+                                   json.dumps({"title": title, "lang": lang, "reader": reader}).encode(),
                                    "application/json"))["id"]
         for i, p in enumerate(photos, 1):
             log(f"0/4 Uploading page {i}/{len(photos)}")
@@ -77,6 +79,12 @@ class Remote:
         for kind, fname in (("pdf", f"{name}.pdf"), ("epub", f"{name}.epub")):
             (out_dir / fname).write_bytes(self._req("GET", f"/api/jobs/{job}/files/{kind}", timeout=600))
             res[kind] = out_dir / fname
+        try:  # older servers don't have it
+            scan = out_dir / f"{name} (scanned pages).pdf"
+            scan.write_bytes(self._req("GET", f"/api/jobs/{job}/files/scan", timeout=600))
+            res["scan"] = scan
+        except RemoteError:
+            pass
         z = zipfile.ZipFile(io.BytesIO(self._req("GET", f"/api/jobs/{job}/files/zip", timeout=600)))
         digital = out_dir / "digital"
         root = digital.resolve()

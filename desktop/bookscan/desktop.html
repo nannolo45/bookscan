@@ -59,6 +59,11 @@ select,input[type=text],input[type=password]{height:44px;border:1px solid var(--
 .viewer .scroll img{max-width:100%;border-radius:4px;border:1px solid var(--line)}
 .export{padding:16px;display:flex;flex-direction:column;gap:10px;align-self:start}
 .export a.btn{justify-content:flex-start;text-decoration:none;color:var(--ink)}
+.proof{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:12px}
+.proofimg{padding:8px;max-height:calc(100vh - 190px);overflow:auto}.proofimg img{width:100%;display:block}
+.hl{position:absolute;outline:3px solid var(--accent);background:rgba(200,80,30,.12);border-radius:3px}
+.prooflines{padding:10px;max-height:calc(100vh - 190px);overflow:auto;display:flex;flex-direction:column;gap:4px}
+.prooflines input{height:34px;font-size:14px}.prooflines input.unsure{background:var(--warn-bg)}.prooflines input.on{outline:2px solid var(--accent)}
 .sep{border:0;border-top:1px solid var(--line);margin:8px 0;width:100%}
 .export .label{margin:4px 0 0}.export .chips button{height:32px;padding:0 10px;font-size:13px}
 .ver{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--line)}
@@ -191,6 +196,9 @@ function render() {
         <button class="btn" onclick="pick(true)">${I.folder} Add a folder</button>
         <button class="btn" onclick="pick(false)">${I.plus} Add photos</button>
         <select aria-label="Language" onchange="setLang(this.value)">${Object.entries(S.langs).map(([k, n]) => `<option value="${k}" ${k === b.lang ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        <select aria-label="How to read the words" title="How to read the words" onchange="setReader(this.value)">
+          <option value="ocr" ${b.reader !== 'claude' ? 'selected' : ''}>Read with free OCR</option>
+          <option value="claude" ${b.reader === 'claude' ? 'selected' : ''}>Read with Claude (more accurate)</option></select>
         <span class="grow" style="flex:1"></span>
         <span class="muted">${S.settings.processing === 'server' ? 'Processed on your server' : 'Processed on this computer'}</span>
         <button class="btn primary" ${b.pages.length ? '' : 'disabled'} onclick="digitize()">Digitize book</button>
@@ -241,7 +249,8 @@ function render() {
           : `<div class="scroll">${b.pages.map(p => `<img loading="lazy" src="/api/books/${b.id}/thumb/${p}" alt="">`).join('')}</div>`}</div>
         <div class="card export">
           <b>Export</b>
-          ${dl('pdf', 'PDF', 'searchable')}${dl('epub', 'EPUB', 'e-reader')}${dl('html', 'HTML', 'web page')}${dl('md', 'Markdown', 'editable text')}
+          ${dl('pdf', 'PDF', 'rebuilt pages')}${dl('epub', 'EPUB', 'e-reader')}${dl('html', 'HTML', 'web page')}${dl('md', 'Markdown', 'editable text')}${dl('scan', 'PDF', 'scanned pages')}
+          ${f.layout ? `<button class="btn" onclick="proof(view.book)">Proofread the text</button>` : ''}
           <button class="btn primary" onclick="api('POST','/api/books/${b.id}/open-folder')">${I.folder} Open folder</button>
           <span class="muted">The folder also has the images and the cleaned page scans.</span>
           <hr class="sep">
@@ -265,6 +274,28 @@ function render() {
         const st = fr.contentDocument.createElement('style');
         st.textContent = dark ? 'body{background:#1C1F24;color:#ECEAE4}' : 'body{background:#fff;color:#222}';
         fr.contentDocument.head.appendChild(st); } catch (e) {} };
+  } else if (v.name === 'proof') {
+    const b = v.book, L = v.layout, pg = L.pages[v.page], base = `/books/${b.id}/out/`;
+    const pageImg = `${base}pages/page_${String(v.page + 1).padStart(4, '0')}.jpg`;
+    const [W, H] = pg.size;
+    const unsure = pg.lines.filter(l => l.conf < 80 && !l.checked).length;
+    a.innerHTML = `
+      <div class="top"><button class="icon" aria-label="Back" onclick="go({name:'result', book:view.book})">${I.back}</button>
+        <h2 class="grow">Proofread · page ${v.page + 1} of ${L.pages.length}</h2>
+        <button class="btn" ${v.page ? '' : 'disabled'} onclick="proofGo(-1)">Previous</button>
+        <button class="btn" ${v.page < L.pages.length - 1 ? '' : 'disabled'} onclick="proofGo(1)">Next</button>
+        <button class="btn primary" onclick="proofSave()">${v.saving ? I.spin + ' Saving…' : 'Save and rebuild'}</button></div>
+      <p class="sub">${unsure ? `${unsure} line${unsure > 1 ? 's' : ''} the reader was unsure about ${unsure > 1 ? 'are' : 'is'} marked. ` : ''}Click a line to see it on the page. ${v.msg ? esc(v.msg) : ''}</p>
+      <div class="proof">
+        <div class="card proofimg"><div style="position:relative">
+          <img src="${pageImg}" onerror="this.src='/api/books/${b.id}/thumb/${b.pages[v.page] || b.pages[0]}'" alt="Page ${v.page + 1}">
+          ${v.sel != null ? (() => { const [x0, y0, x1, y1] = pg.lines[v.sel].box;
+            return `<div class="hl" style="left:${x0 / W * 100}%;top:${y0 / H * 100}%;width:${(x1 - x0) / W * 100}%;height:${(y1 - y0) / H * 100}%"></div>`; })() : '<div class="hl" style="display:none"></div>'}
+        </div></div>
+        <div class="card prooflines">${pg.lines.map((l, i) => `
+          <input type="text" class="${l.conf < 80 && !l.checked ? 'unsure' : ''} ${v.sel === i ? 'on' : ''}" value="${esc(v.edits[v.page + ':' + i] ?? l.text)}"
+            onfocus="proofSel(${i})" oninput="view.edits['${v.page}:${i}'] = this.value">`).join('')}</div>
+      </div>`;
   } else if (v.name === 'settings') {
     const s = S.settings;
     a.innerHTML = `
@@ -283,8 +314,53 @@ function render() {
         <label>Token<input type="password" id="srvTok" value="${esc(s.token)}"></label>
         <div><button class="btn" onclick="testSrv()">Save and test</button> <span id="srvMsg"></span></div>
         <span class="muted">Both are shown in the server's log when it starts.</span></div>` : ''}
+      <div class="label">Reading the words</div>
+      <div class="card" style="max-width:520px">
+        <label class="choice"><input type="radio" name="reader" ${s.reader !== 'claude' ? 'checked' : ''} onchange="saveSet({reader:'ocr'})"><span><b>Free OCR</b> (Tesseract)<br><span class="muted">Works offline at no cost. Expect some misread words on photos.</span></span></label>
+        <label class="choice"><input type="radio" name="reader" ${s.reader === 'claude' ? 'checked' : ''} onchange="saveSet({reader:'claude'})"><span><b>Claude</b><br><span class="muted">Much more accurate on curved pages and small print. Uses your Anthropic API key and costs a little per page. You can still switch each book.</span></span></label>
+      </div>
+      <div class="form" style="margin-top:16px">
+        ${s.processing === 'server'
+          ? `<span class="muted">On your server, Claude uses the server's key: set <code>ANTHROPIC_API_KEY</code> in its docker-compose.yml.</span>`
+          : `<label>Anthropic API key ${s.anthropic_key_set ? '(saved)' : ''}<input type="password" id="claudeKey" placeholder="${s.anthropic_key_set ? 'Saved. Paste a new key to replace it' : 'sk-ant-…'}"></label>
+             <span class="muted">Create one at console.anthropic.com → API keys.</span>`}
+        <div><button class="btn" onclick="testClaude()">${s.processing === 'server' ? 'Check the server' : 'Save and test'}</button> <span id="claudeMsg"></span></div>
+      </div>
       <p class="muted" style="margin-top:28px">Bookscan ${esc(S.version)}</p>`;
   }
+}
+
+async function setReader(r) { view.book = await api('PATCH', `/api/books/${view.book.id}`, {reader:r}); render(); }
+async function testClaude() {
+  const k = $('#claudeKey');
+  if (k && k.value.trim()) await saveSet({anthropic_key: k.value.trim()});
+  $('#claudeMsg').textContent = 'Testing…';
+  const r = await api('POST', '/api/test-claude');
+  $('#claudeMsg').textContent = r.message; $('#claudeMsg').className = r.ok ? 'ok' : 'bad';
+}
+async function proof(book) {
+  const layout = await (await fetch(`/books/${book.id}/out/digital/layout.json?t=${Date.now()}`)).json();
+  go({name:'proof', book, layout, page:0, sel:null, edits:{}});
+}
+function proofGo(d) { view.page += d; view.sel = null; render(); }
+function proofSel(i) {
+  if (view.sel === i) return;
+  view.sel = i;
+  const hl = document.querySelector('.hl'), [W, H] = view.layout.pages[view.page].size, [x0, y0, x1, y1] = view.layout.pages[view.page].lines[i].box;
+  const box = `left:${x0 / W * 100}%;top:${y0 / H * 100}%;width:${(x1 - x0) / W * 100}%;height:${(y1 - y0) / H * 100}%`;
+  hl.style.cssText = box;
+  document.querySelectorAll('.prooflines input').forEach((el, j) => el.classList.toggle('on', j === i));
+  const h = document.querySelector('.hl'); if (h) h.scrollIntoView({block:'center', behavior:'smooth'});
+}
+async function proofSave() {
+  const edits = Object.entries(view.edits).map(([k, text]) => { const [page, line] = k.split(':'); return {page: +page + 1, line: +line, text}; });
+  view.saving = true; render();
+  try {
+    const r = await api('PUT', `/api/books/${view.book.id}/proofread`, {edits});
+    view.book = r.book; view.edits = {}; view.msg = `Saved ${r.changed} correction${r.changed === 1 ? '' : 's'}; PDF, HTML and EPUB rebuilt.`;
+    view.layout = await (await fetch(`/books/${view.book.id}/out/digital/layout.json?t=${Date.now()}`)).json();
+  } catch (e) { view.msg = 'Could not save: ' + e.message.slice(0, 200); }
+  view.saving = false; render();
 }
 
 function toggleFmt(k) {

@@ -51,6 +51,22 @@ pages/                 the cleaned page images
 versions/              other versions you made (see below)
 ```
 
+## A real digital copy, not photos
+
+The main PDF is the book rebuilt page by page: real text in fonts close to the original
+(EB Garamond and Cinzel, both free SIL OFL fonts, see `bookscan/fonts`), at the same place,
+size and colour, with the pictures cut out and placed where they were. The photos with hidden
+text are kept too, as `<title> (scanned pages).pdf`.
+
+**Better reading with Claude (optional).** In Settings → Reading the words, choose Claude and
+paste an Anthropic API key (on a server: set `ANTHROPIC_API_KEY` in docker-compose.yml). Tesseract
+still finds where each line is; Claude reads the words from the photo, which fixes most mistakes on
+curved pages and small print. It costs a little per page; you can switch it per book.
+
+**Proofreading.** On a finished book, *Proofread the text* shows each page next to its lines of
+text, with the lines the reader was unsure about marked. Fix them and *Save and rebuild*: the PDF,
+HTML and EPUB are made again from the corrected text, without reading the photos again.
+
 ## Other versions of a book
 
 The saved book keeps every table twice (as a real table and as a picture), so you can make

@@ -28,7 +28,8 @@ from .tools import app_data_dir
 DATA = app_data_dir()
 BOOKS = DATA / "books"
 SETTINGS = DATA / "settings.json"
-DEFAULTS = {"theme": "system", "processing": "local", "server_url": "", "token": "", "lang": "eng"}
+DEFAULTS = {"theme": "system", "processing": "local", "server_url": "", "token": "", "lang": "eng",
+            "reader": "ocr", "anthropic_key": ""}
 LANGS = {"eng": "English", "ita": "Italiano", "fra": "Français", "deu": "Deutsch", "spa": "Español"}
 
 app = Flask(__name__, static_folder=None)
@@ -72,7 +73,8 @@ def outputs(d: Path) -> dict:
     m = meta(d)
     name = safe_name(m["title"])
     files = {}
-    for kind, rel in (("pdf", f"{name}.pdf"), ("epub", f"{name}.epub"), ("html", "digital/book.html"), ("md", "digital/book.md")):
+    for kind, rel in (("pdf", f"{name}.pdf"), ("scan", f"{name} (scanned pages).pdf"), ("epub", f"{name}.epub"),
+                      ("html", "digital/book.html"), ("md", "digital/book.md"), ("layout", "digital/layout.json")):
         if (out / rel).exists():
             files[kind] = rel
     return files
@@ -82,6 +84,7 @@ def book_info(d: Path) -> dict:
     m = meta(d)
     ph = photos(d)
     return {"id": d.name, "title": m["title"], "lang": m.get("lang", "eng"), "pages": [p.name for p in ph],
+            "reader": m.get("reader", settings()["reader"]),
             "done": (d / "output" / ".done").exists(), "files": outputs(d),
             "running": PROGRESS.get(d.name, {}).get("state") == "running", "versions": versions(d)}
 
@@ -125,19 +128,46 @@ def state():
     BOOKS.mkdir(parents=True, exist_ok=True)
     books = [book_info(d) for d in BOOKS.iterdir() if (d / "meta.json").exists()]
     books.sort(key=lambda b: (BOOKS / b["id"] / "meta.json").stat().st_mtime, reverse=True)
-    s = settings()
+    s = public_settings()
     return jsonify(settings=s, books=books, langs=LANGS, version=__version__, folder=str(DATA),
                    engine=choose_engine("auto"))
+
+
+def public_settings() -> dict:
+    """Settings for the window: the API key itself never goes back to the page."""
+    s = settings()
+    s["anthropic_key_set"] = bool(s.pop("anthropic_key"))
+    return s
 
 
 @app.post("/api/settings")
 def set_settings():
     s = settings()
-    s.update({k: v for k, v in (request.get_json() or {}).items() if k in DEFAULTS})
+    body = request.get_json() or {}
+    s.update({k: v for k, v in body.items() if k in DEFAULTS and k != "anthropic_key"})
+    if body.get("anthropic_key") is not None and (body["anthropic_key"].strip() or body.get("clear_key")):
+        s["anthropic_key"] = body["anthropic_key"].strip()
+    if s["reader"] not in ("ocr", "claude"):
+        s["reader"] = "ocr"
     s["server_url"] = s["server_url"].strip().rstrip("/")
     s["token"] = s["token"].strip()
     SETTINGS.write_text(json.dumps(s), encoding="utf-8")
-    return jsonify(s)
+    return jsonify(public_settings())
+
+
+@app.post("/api/test-claude")
+def test_claude():
+    from .claude_reader import check_key
+    s = settings()
+    if s["processing"] == "server":
+        try:
+            ok = Remote(s["server_url"], s["token"]).ping().get("claude")
+            return jsonify(ok=bool(ok), message="The server has an Anthropic API key" if ok else
+                           "The server has no ANTHROPIC_API_KEY set (add it in docker-compose.yml)")
+        except Exception as e:
+            return jsonify(ok=False, message=f"Could not reach the server: {e}")
+    err = check_key(s["anthropic_key"] or None)
+    return jsonify(ok=err is None, message=err or "Claude is ready to read your pages")
 
 
 @app.post("/api/test-server")
@@ -174,6 +204,8 @@ def edit_book(bid):
         m["title"] = re.sub(r"[\\/:*?\"<>|]", "", body["title"]).strip() or m["title"]
     if body.get("lang") in LANGS:
         m["lang"] = body["lang"]
+    if body.get("reader") in ("ocr", "claude"):
+        m["reader"] = body["reader"]
     save_meta(d, m)
     return jsonify(book_info(d))
 
@@ -275,6 +307,7 @@ def digitize(bid):
     if not ph:
         abort(400)
     m, s = meta(d), settings()
+    reader = m.get("reader", s["reader"])
     prog = {"state": "running", "stage": 0, "page": 0, "total": len(ph), "message": "Starting",
             "error": None, "server": s["processing"] == "server"}
     PROGRESS[bid] = prog
@@ -293,10 +326,12 @@ def digitize(bid):
         try:
             (out / ".done").unlink(missing_ok=True)
             if s["processing"] == "server" and s["server_url"]:
-                Remote(s["server_url"], s["token"]).digitize(ph, out, m["title"], m.get("lang", "eng"), log=log)
+                Remote(s["server_url"], s["token"]).digitize(ph, out, m["title"], m.get("lang", "eng"), log=log,
+                                                             reader=reader)
             else:
                 run(Job(photos_dir=d / "photos", photos=ph, out_dir=out, title=m["title"],
-                        languages=m.get("lang", "eng")), log=log)
+                        languages=m.get("lang", "eng"), reader=reader,
+                        api_key=s["anthropic_key"] or None), log=log)
             (out / ".done").write_text("ok")
             prog["state"] = "done"
         except Exception as e:  # shown in the window
@@ -328,6 +363,29 @@ def new_version(bid):
         return jsonify(error=str(e)), 500
     (out / "version.json").write_text(json.dumps({"name": opts.name(), "formats": list(formats)}), encoding="utf-8")
     return jsonify(book_info(d))
+
+
+@app.put("/api/books/<bid>/proofread")
+def proofread(bid):
+    """Save corrected words, then rebuild the PDF, HTML and EPUB from the saved book."""
+    from . import replica
+    from .export import to_epub, to_html
+    from .pipeline import LANG_CODES
+    from .versions import VersionOptions, transform
+    d = book_dir(bid)
+    digital = d / "output" / "digital"
+    if not (digital / "layout.json").exists():
+        abort(400)
+    m = meta(d)
+    n = replica.apply_corrections(digital, (request.get_json() or {}).get("edits", []))
+    name = safe_name(m["title"])
+    replica.render_pdf(digital / "layout.json", d / "output" / f"{name}.pdf", m["title"])
+    view = digital / "book.view.md"
+    view.write_text(transform((digital / "book.md").read_text(encoding="utf-8"), VersionOptions()), encoding="utf-8")
+    to_html(view, m["title"]).replace(digital / "book.html")
+    to_epub(view, d / "output" / f"{name}.epub", m["title"], LANG_CODES.get(m.get("lang", "eng"), "en"))
+    view.unlink()
+    return jsonify(changed=n, book=book_info(d))
 
 
 @app.get("/api/books/<bid>/progress")

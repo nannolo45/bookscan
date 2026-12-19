@@ -27,6 +27,8 @@ class Job:
     prep: PrepOptions = field(default_factory=PrepOptions)
     outputs: tuple[str, ...] = ("pdf", "md", "html", "epub")
     photos: list[Path] | None = None  # explicit page order; default: files in photos_dir by name
+    reader: str = "ocr"           # "ocr" (free Tesseract) or "claude" (Claude reads the words)
+    api_key: str | None = None    # Anthropic API key for reader="claude"
 
 
 def safe_name(title: str) -> str:
@@ -82,11 +84,17 @@ def run(job: Job, log=print) -> dict[str, Path]:
     with ThreadPoolExecutor(workers) as pool:
         for n, _ in enumerate(pool.map(ocr, range(len(pages))), 1):
             log(f"  reading page {n}/{len(pages)}")
-    searchable = out / f"{safe_name(job.title)}.pdf"
+    if job.reader == "claude":
+        from . import claude_reader
+        log("  Claude is reading the words of each page")
+        claude_reader.read_book(pages, rows, job.api_key, log=log)
+    # The photos with hidden text, for when the page must look exactly like the scan.
+    searchable = out / f"{safe_name(job.title)} (scanned pages).pdf"
     build_pdf(pages, rows, searchable, job.title)
-    results["pdf"] = searchable
+    results["scan"] = searchable
 
     if not ({"md", "html", "epub"} & set(job.outputs)):
+        results["pdf"] = searchable
         log(f"Done in {time.time() - t0:.0f}s")
         return results
 
@@ -101,7 +109,10 @@ def run(job: Job, log=print) -> dict[str, Path]:
         md = extract_basic.extract_book(pages, text_dir, job.languages, log=log, ocr_rows=rows)
     results["md"] = md
 
-    log("4/4 Writing HTML and EPUB")
+    log("4/4 Rebuilding the pages and writing PDF, HTML and EPUB")
+    from . import replica
+    layout = replica.build_layout(pages, rows, text_dir, log=log)
+    results["pdf"] = replica.render_pdf(layout, out / f"{safe_name(job.title)}.pdf", job.title, job.prep.page_width_mm)
     # book.md is the master (tables kept as text and picture); the main HTML/EPUB
     # are made from a clean copy of it. Other versions: see versions.py.
     from .versions import VersionOptions, transform

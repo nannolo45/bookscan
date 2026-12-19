@@ -638,6 +638,16 @@ fun SettingsScreen(vm: BookViewModel) {
                 }
                 Text("The phone must reach the server: same Wi-Fi at home, or a VPN such as Tailscale when you are away.",
                     color = Muted, fontSize = 13.sp)
+                SectionLabel("Reading the words")
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardBg).border(1.dp, Line, RoundedCornerShape(14.dp))) {
+                    ChoiceRow("Free OCR", "No cost. Expect some misread words on photos.", saved.reader != "claude") {
+                        vm.saveSettings(saved.copy(reader = "ocr"))
+                    }
+                    HorizontalDivider(color = Line)
+                    ChoiceRow("Claude", "Much more accurate. Uses the server's Anthropic API key (ANTHROPIC_API_KEY) and costs a little per page.", saved.reader == "claude") {
+                        vm.saveSettings(saved.copy(reader = "claude"))
+                    }
+                }
             }
             Spacer(Modifier.height(16.dp))
         }

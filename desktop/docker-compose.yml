@@ -18,7 +18,8 @@ services:
       # Leave empty and the server makes a safe token, keeps it in ./data and prints it in the log.
       # If you set your own, use only letters and numbers.
       BOOKSCAN_TOKEN: ""
-      BOOKSCAN_ENGINE: "basic"    # basic (recommended) | docling
+      BOOKSCAN_ENGINE: "basic"
+      ANTHROPIC_API_KEY: ""       # optional: lets Claude read the words (more accurate, small cost per page)    # basic (recommended) | docling
     volumes:
       - ./data:/data              # jobs, results and Docling's models live here
     deploy:

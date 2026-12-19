@@ -220,7 +220,9 @@ def page_blocks(img: np.ndarray, rows: list[dict], figures) -> list[Block]:
         x0 = min(r["left"] for r in ws); y0 = min(r["top"] for r in ws)
         x1 = max(r["left"] + r["width"] for r in ws); y1 = max(r["top"] + r["height"] for r in ws)
         hts = sorted(r["height"] for r in ws)
-        line = Line(" ".join(r["text"] for r in ws), (x0, y0, x1, y1), hts[len(hts) // 2])
+        # A corrected reading of the whole line (claude_reader) wins over the OCR words.
+        text = next((r["line_text"] for r in ws if r.get("line_text") is not None), None)
+        line = Line(text if text is not None else " ".join(r["text"] for r in ws), (x0, y0, x1, y1), hts[len(hts) // 2])
         paras.setdefault(key[:2], []).append(line)
     for (bn, pn), lines in paras.items():
         blk = blocks.setdefault(bn, Block("text", lines[0].box))

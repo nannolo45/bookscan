@@ -9,6 +9,7 @@ data class Settings(
     val processing: String = "phone",  // "phone" or "server"
     val serverUrl: String = "",
     val token: String = "",
+    val reader: String = "ocr",        // "ocr" or "claude" (server mode: Claude reads the words)
 ) {
     val useServer get() = processing == "server" && serverUrl.isNotBlank() && token.isNotBlank()
 
@@ -22,6 +23,7 @@ data class Settings(
                 processing = p.getString("processing", "phone")!!,
                 serverUrl = p.getString("serverUrl", "")!!,
                 token = p.getString("token", "")!!,
+                reader = p.getString("reader", "ocr")!!,
             )
         }
 
@@ -29,6 +31,7 @@ data class Settings(
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("theme", s.theme).putString("processing", s.processing)
                 .putString("serverUrl", s.serverUrl.trim().trimEnd('/')).putString("token", s.token.trim())
+                .putString("reader", s.reader)
                 .apply()
         }
 

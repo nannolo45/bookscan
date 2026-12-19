@@ -33,7 +33,8 @@ def pyinstaller():
     sh(sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--name", "Bookscan",
        "--icon", PKG / ("bookscan.ico" if os.name == "nt" else "bookscan.png"),
        "--add-data", f"{ROOT / 'bookscan' / 'desktop.html'}{sep}bookscan",
-       "--collect-submodules", "bookscan", "--hidden-import", "pillow_heif",
+       "--add-data", f"{ROOT / 'bookscan' / 'fonts'}{sep}bookscan/fonts",
+       "--collect-submodules", "bookscan", "--hidden-import", "pillow_heif", "--collect-submodules", "anthropic",
        *[a for m in ("pandas", "matplotlib", "IPython", "pytest", "tkinter", "docling", "torch") for a in ("--exclude-module", m)],
        "--distpath", DIST, "--workpath", BUILD, "--specpath", BUILD,
        PKG / "bookscan_app.py")

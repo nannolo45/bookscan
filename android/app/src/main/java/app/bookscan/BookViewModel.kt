@@ -92,7 +92,7 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             try {
                 val s = _settings.value
-                if (s.useServer) ServerClient(s.serverUrl, s.token).digitize(book) { _progress.value = it }
+                if (s.useServer) ServerClient(s.serverUrl, s.token, s.reader).digitize(book) { _progress.value = it }
                 else Digitizer(book).digitize { _progress.value = it }
                 book.markDigitized()
                 _screen.value = Screen.Result(book.id)

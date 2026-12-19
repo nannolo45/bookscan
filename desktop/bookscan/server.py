@@ -124,7 +124,9 @@ def favicon():
 @app.get("/api/ping")
 def ping():
     engine = choose_engine(os.environ.get("BOOKSCAN_ENGINE", "auto"))
-    return jsonify(app="bookscan", version=__version__, engine=engine)
+    # "claude": this server can let Claude read the words (it has an API key)
+    return jsonify(app="bookscan", version=__version__, engine=engine,
+                   claude=bool(os.environ.get("ANTHROPIC_API_KEY")))
 
 
 @app.post("/api/jobs")
@@ -132,12 +134,13 @@ def create_job():
     data = request.get_json(silent=True) or {}
     title = re.sub(r"[^\w\- ]", "", str(data.get("title", "Book"))).strip() or "Book"
     lang = str(data.get("lang", "eng"))
+    reader = "claude" if data.get("reader") == "claude" else "ocr"
     if not re.fullmatch(r"[a-z_]{3,8}(\+[a-z_]{3,8})*", lang):
         abort(400)
     job_id = uuid.uuid4().hex[:12]
     base = WORK / job_id
     (base / "photos").mkdir(parents=True)
-    JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "base": base, "state": "uploading",
+    JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "reader": reader, "base": base, "state": "uploading",
                     "log": [], "page": 0, "total": 0, "stage": 0, "results": {}, "error": None}
     return jsonify(id=job_id), 201
 
@@ -179,7 +182,7 @@ def job_status(job_id):
 def job_file(job_id, kind):
     job = get_job(job_id)
     res = job["results"]
-    if kind in ("pdf", "epub") and kind in res:
+    if kind in ("pdf", "epub", "scan") and kind in res:
         return send_file(res[kind], as_attachment=True)
     if kind == "zip" and "md" in res:
         folder = res["md"].parent
@@ -238,7 +241,9 @@ def worker():
         try:
             job["results"] = run(Job(photos_dir=job["base"] / "photos", out_dir=job["base"] / "output",
                                      title=job["title"], languages=job["lang"],
-                                     engine=os.environ.get("BOOKSCAN_ENGINE", "auto")), log=log)
+                                     engine=os.environ.get("BOOKSCAN_ENGINE", "auto"),
+                                     reader=job.get("reader", "ocr"),
+                                     api_key=os.environ.get("ANTHROPIC_API_KEY") or None), log=log)
             job["state"] = "done"
         except Exception as e:  # report to the phone
             job["error"] = str(e)

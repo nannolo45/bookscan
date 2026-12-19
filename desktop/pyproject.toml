@@ -11,6 +11,7 @@ dependencies = [
   "flask>=3",
   "markdown",
   "qrcode",
+  "anthropic>=2.20",             # optional Claude reading of the words (needs an API key)
 ]
 
 [project.optional-dependencies]
@@ -30,4 +31,4 @@ build-backend = "setuptools.build_meta"
 packages = ["bookscan"]
 
 [tool.setuptools.package-data]
-bookscan = ["desktop.html"]
+bookscan = ["desktop.html", "fonts/*"]
