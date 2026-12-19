@@ -174,8 +174,8 @@ def page_layout(img: np.ndarray, rows: list[dict], images_dir: Path, page_no: in
     images = []
     for i, f in enumerate(figures, 1):
         x0, y0, x1, y1 = f
-        name = f"page{page_no:03d}_{i}.png"
-        cv2.imencode(".png", img[y0:y1, x0:x1])[1].tofile(str(images_dir / name))
+        name = f"page{page_no:03d}_{i}.jpg"
+        cv2.imencode(".jpg", img[y0:y1, x0:x1], [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tofile(str(images_dir / name))
         images.append({"box": list(map(int, f)), "src": f"replica/{name}"})
     return {"page": page_no, "size": [w, h], "panels": _panels(img, figures), "images": images, "lines": lines}
 
@@ -285,5 +285,9 @@ def render_pdf(layout_json: Path, out_pdf: Path, title: str, page_width_mm: floa
                              color=[c / 255 for c in ln.get("color", [0, 0, 0])],
                              morph=(baseline, pymupdf.Matrix(sx, 1)))
     doc.set_metadata({"title": title, "producer": "Bookscan", "creator": "Bookscan"})
+    try:
+        doc.subset_fonts()  # only the letters used: keeps the file small
+    except Exception:
+        pass
     doc.save(out_pdf, garbage=3, deflate=True)
     return out_pdf
