@@ -94,6 +94,8 @@ On a computer: `pip install ".[docling]"`, then run `bookscan-server`. A page op
 
 ### On a UGREEN NAS (DH4300 Plus or any UGOS Pro model with Docker)
 
+**Easiest:** use the ready-made image. In **Docker → Project → Create**, paste [`docker-compose.ghcr.yml`](docker-compose.ghcr.yml), set `BOOKSCAN_URL` to your NAS's address and deploy. Redeploying the project later fetches the newest version. To build the image on the NAS yourself instead:
+
 The DH4300 Plus has an ARM64 processor (Rockchip RK3588C) and 8 GB RAM; this image builds natively on it.
 
 1. In UGOS Pro, install **Docker** from the App Center.

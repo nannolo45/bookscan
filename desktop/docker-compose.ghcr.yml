@@ -1,0 +1,21 @@
+# Bookscan processing server, ready-made image from GitHub (no building on the NAS).
+# UGREEN UGOS Pro: Docker > Project > Create, paste this file. To update later:
+# redeploy the project (or: docker compose pull && docker compose up -d).
+services:
+  bookscan:
+    image: ghcr.io/nannolo45/bookscan-server:latest
+    pull_policy: always           # fetch the newest build each time the project is deployed
+    container_name: bookscan
+    restart: unless-stopped
+    network_mode: host            # answers directly on BOOKSCAN_PORT of the NAS
+    environment:
+      BOOKSCAN_PORT: "8790"       # a free port on the NAS
+      BOOKSCAN_URL: "http://192.168.1.50:8790"   # your NAS's address and the same port
+      BOOKSCAN_TOKEN: ""          # empty: the server makes one, keeps it in ./data and prints it in the log
+      BOOKSCAN_ENGINE: "basic"
+    volumes:
+      - ./data:/data
+    deploy:
+      resources:
+        limits:
+          memory: 4g

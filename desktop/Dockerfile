@@ -28,6 +28,7 @@ RUN pip install . \
       && pip install docling ; \
     fi
 
+LABEL org.opencontainers.image.source="https://github.com/nannolo45/bookscan"
 VOLUME /data
 EXPOSE 8765
 CMD ["bookscan-server"]
