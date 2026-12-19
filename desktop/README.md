@@ -53,19 +53,37 @@ versions/              other versions you made (see below)
 
 ## A real digital copy, not photos
 
-The main PDF is the book rebuilt page by page: real text in fonts close to the original
-(EB Garamond and Cinzel, both free SIL OFL fonts, see `bookscan/fonts`), at the same place,
-size and colour, with the pictures cut out and placed where they were. The photos with hidden
-text are kept too, as `<title> (scanned pages).pdf`.
+The main PDF is the book typeset again: real text flowing in the book's columns at one size,
+headings, lists, tables, contents and index rebuilt, pictures cut out and placed where they were.
+Fonts are TeX Gyre Pagella (GUST licence) and Cinzel (SIL OFL), see `bookscan/fonts`. The photos
+with hidden text are kept too, as `<title> (scanned pages).pdf`.
 
-**Better reading with Claude (optional).** In Settings → Reading the words, choose Claude and
-paste an Anthropic API key (on a server: set `ANTHROPIC_API_KEY` in docker-compose.yml). Tesseract
-still finds where each line is; Claude reads the words from the photo, which fixes most mistakes on
-curved pages and small print. It costs a little per page; you can switch it per book.
+Each page is first described in `digital/pages.json` (blocks with their place on the page,
+text with italics and bold, tables, pictures). The PDF, EPUB, HTML and Markdown are all made
+from that file.
 
-**Proofreading.** On a finished book, *Proofread the text* shows each page next to its lines of
-text, with the lines the reader was unsure about marked. Fix them and *Save and rebuild*: the PDF,
-HTML and EPUB are made again from the corrected text, without reading the photos again.
+**Who reads the pages** (Settings → Reading the words, or per book):
+
+* **Free OCR** (Tesseract): offline and free. Fine on clean pages; photos of curved pages give
+  misread words and simpler layouts.
+* **My Claude plan**: Claude reads each page, words and layout. Bookscan starts the official
+  Claude Code program on your computer, which uses your Pro, Max or Ultra plan's limits.
+  One-time setup: install Claude Code (Windows PowerShell:
+  `irm https://claude.ai/install.ps1 | iex`; Linux: `curl -fsSL https://claude.ai/install.sh | bash`), run `claude` in a terminal and sign in. Bookscan never
+  sees or stores your sign-in. This always runs on your computer, also when a server is set.
+* **Claude with an API key**: the same reading, billed per page to an Anthropic API key
+  (console.anthropic.com; Max and Ultra plans include monthly API credit). Also works on the
+  server: set `ANTHROPIC_API_KEY` in docker-compose.yml.
+
+**Reading in a Claude chat (no key, no Claude Code).** On a finished book use *Export pages for a
+Claude chat*: the folder `for-claude-chat` gets one subfolder per 10 pages, with the pictures
+(at most 2000 px, well under the upload limits) and `PROMPT.txt`. Drop the pictures into a chat
+on claude.ai, paste the prompt, and save or copy the JSON answer. *Import Claude's answer*
+takes the pasted reply or the file and rebuilds the book with those pages.
+
+**Proofreading.** *Proofread pages* shows each page next to its text blocks. Click a part of the
+page to find its text, fix it and *Save and rebuild*: the PDF, HTML and EPUB are made again
+without reading the photos again. Checked and imported pages are kept when you digitize again.
 
 ## Other versions of a book
 

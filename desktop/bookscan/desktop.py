@@ -30,6 +30,7 @@ BOOKS = DATA / "books"
 SETTINGS = DATA / "settings.json"
 DEFAULTS = {"theme": "system", "processing": "local", "server_url": "", "token": "", "lang": "eng",
             "reader": "ocr", "anthropic_key": ""}
+READERS = ("ocr", "claude", "claude-code")
 LANGS = {"eng": "English", "ita": "Italiano", "fra": "Français", "deu": "Deutsch", "spa": "Español"}
 
 app = Flask(__name__, static_folder=None)
@@ -74,7 +75,7 @@ def outputs(d: Path) -> dict:
     name = safe_name(m["title"])
     files = {}
     for kind, rel in (("pdf", f"{name}.pdf"), ("scan", f"{name} (scanned pages).pdf"), ("epub", f"{name}.epub"),
-                      ("html", "digital/book.html"), ("md", "digital/book.md"), ("layout", "digital/layout.json")):
+                      ("html", "digital/book.html"), ("md", "digital/book.md"), ("pages", "digital/pages.json")):
         if (out / rel).exists():
             files[kind] = rel
     return files
@@ -114,6 +115,9 @@ def renumber(d: Path, order: list[str]) -> None:
     for i, (_, b) in enumerate(tmp, 1):
         b.rename(src / f"{i:05d}{b.suffix}")
     (d / "output" / ".done").unlink(missing_ok=True)
+    # page numbers changed: saved page readings no longer match the photos
+    (d / "pages.override.json").unlink(missing_ok=True)
+    shutil.rmtree(d / "output" / "pages", ignore_errors=True)
 
 
 # ------------------------------------------------------------------ API
@@ -147,7 +151,7 @@ def set_settings():
     s.update({k: v for k, v in body.items() if k in DEFAULTS and k != "anthropic_key"})
     if body.get("anthropic_key") is not None and (body["anthropic_key"].strip() or body.get("clear_key")):
         s["anthropic_key"] = body["anthropic_key"].strip()
-    if s["reader"] not in ("ocr", "claude"):
+    if s["reader"] not in READERS:
         s["reader"] = "ocr"
     s["server_url"] = s["server_url"].strip().rstrip("/")
     s["token"] = s["token"].strip()
@@ -157,8 +161,12 @@ def set_settings():
 
 @app.post("/api/test-claude")
 def test_claude():
-    from .claude_reader import check_key
+    from .claude_reader import check_claude_code, check_key
     s = settings()
+    mode = (request.get_json(silent=True) or {}).get("reader") or s["reader"]
+    if mode == "claude-code":
+        err = check_claude_code()
+        return jsonify(ok=err is None, message=err or "Claude Code is ready: pages will be read with your Claude plan")
     if s["processing"] == "server":
         try:
             ok = Remote(s["server_url"], s["token"]).ping().get("claude")
@@ -204,7 +212,7 @@ def edit_book(bid):
         m["title"] = re.sub(r"[\\/:*?\"<>|]", "", body["title"]).strip() or m["title"]
     if body.get("lang") in LANGS:
         m["lang"] = body["lang"]
-    if body.get("reader") in ("ocr", "claude"):
+    if body.get("reader") in READERS:
         m["reader"] = body["reader"]
     save_meta(d, m)
     return jsonify(book_info(d))
@@ -325,12 +333,15 @@ def digitize(bid):
         out = d / "output"
         try:
             (out / ".done").unlink(missing_ok=True)
-            if s["processing"] == "server" and s["server_url"]:
+            # Claude Code runs on this computer (it is signed in here), so that reading is local.
+            if s["processing"] == "server" and s["server_url"] and reader != "claude-code":
                 Remote(s["server_url"], s["token"]).digitize(ph, out, m["title"], m.get("lang", "eng"), log=log,
                                                              reader=reader)
+                if overrides(d):
+                    rebuild(d)
             else:
                 run(Job(photos_dir=d / "photos", photos=ph, out_dir=out, title=m["title"],
-                        languages=m.get("lang", "eng"), reader=reader,
+                        languages=m.get("lang", "eng"), reader=reader, overrides=overrides(d),
                         api_key=s["anthropic_key"] or None), log=log)
             (out / ".done").write_text("ok")
             prog["state"] = "done"
@@ -365,27 +376,121 @@ def new_version(bid):
     return jsonify(book_info(d))
 
 
-@app.put("/api/books/<bid>/proofread")
-def proofread(bid):
-    """Save corrected words, then rebuild the PDF, HTML and EPUB from the saved book."""
-    from . import replica
-    from .export import to_epub, to_html
-    from .pipeline import LANG_CODES
-    from .versions import VersionOptions, transform
-    d = book_dir(bid)
+# -------------------------------------------------- page readings: proofreading, Claude chat
+
+def overrides(d: Path) -> dict:
+    """Pages read in a Claude chat or corrected by hand: {page number: page spec}."""
+    f = d / "pages.override.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+
+
+def save_overrides(d: Path, pages: dict) -> None:
+    cur = overrides(d)
+    cur.update({str(k): v for k, v in pages.items()})
+    (d / "pages.override.json").write_text(json.dumps(cur, ensure_ascii=False), encoding="utf-8")
+
+
+def clean_pages(d: Path) -> list[Path]:
+    """The cleaned page images (made when digitizing; made here if the book was done on a server)."""
+    from .preprocess import PrepOptions, prepare_photo, save_page
+    pages_dir = d / "output" / "pages"
+    pages = sorted(pages_dir.glob("page_*")) if pages_dir.exists() else []
+    if pages:
+        return pages
+    pages_dir.mkdir(parents=True, exist_ok=True)
+    opts = PrepOptions()
+    for ph in photos(d):
+        for img in prepare_photo(ph, opts):
+            p = pages_dir / f"page_{len(pages) + 1:04d}.jpg"
+            save_page(img, p, opts.page_width_mm)
+            pages.append(p)
+    return pages
+
+
+def rebuild(d: Path) -> None:
+    """Typeset the book again from its saved page spec plus the overrides (no OCR, no Claude)."""
+    from . import pagespec
+    from .pipeline import build_outputs, merge_pages
     digital = d / "output" / "digital"
-    if not (digital / "layout.json").exists():
-        abort(400)
+    spec = pagespec.load(digital / "pages.json")
+    merge_pages(spec, overrides(d))
     m = meta(d)
-    n = replica.apply_corrections(digital, (request.get_json() or {}).get("edits", []))
-    name = safe_name(m["title"])
-    replica.render_pdf(digital / "layout.json", d / "output" / f"{name}.pdf", m["title"])
-    view = digital / "book.view.md"
-    view.write_text(transform((digital / "book.md").read_text(encoding="utf-8"), VersionOptions()), encoding="utf-8")
-    to_html(view, m["title"]).replace(digital / "book.html")
-    to_epub(view, d / "output" / f"{name}.epub", m["title"], LANG_CODES.get(m.get("lang", "eng"), "en"))
-    view.unlink()
-    return jsonify(changed=n, book=book_info(d))
+    build_outputs(spec, clean_pages(d), d / "output", m["title"], m.get("lang", "eng"))
+    (d / "output" / ".done").write_text("ok")
+
+
+@app.get("/api/books/<bid>/pages")
+def get_pages(bid):
+    d = book_dir(bid)
+    f = d / "output" / "digital" / "pages.json"
+    if not f.exists():
+        abort(404)
+    return send_file(f, max_age=0)
+
+
+@app.get("/api/books/<bid>/page-image/<int:n>")
+def page_image(bid, n):
+    d = book_dir(bid)
+    pages = clean_pages(d)
+    if not 1 <= n <= len(pages):
+        abort(404)
+    return send_file(pages[n - 1], max_age=60)
+
+
+@app.put("/api/books/<bid>/pages/<int:n>")
+def save_page_spec(bid, n):
+    """Proofreading: the corrected page replaces the reading, then the book is rebuilt."""
+    d = book_dir(bid)
+    page = request.get_json(force=True) or {}
+    if not isinstance(page.get("blocks"), list):
+        abort(400)
+    page["source"] = page.get("source") or "checked"
+    save_overrides(d, {n: page})
+    try:
+        rebuild(d)
+    except Exception as e:
+        return jsonify(error=str(e)), 500
+    return jsonify(book_info(d))
+
+
+@app.post("/api/books/<bid>/export-chat")
+def export_chat(bid):
+    """Page images in batches for a Claude chat, with the prompt to paste."""
+    from .claude_reader import export_for_chat
+    d = book_dir(bid)
+    folders = export_for_chat(clean_pages(d), d / "output" / "for-claude-chat")
+    target = d / "output" / "for-claude-chat"
+    try:
+        if sys.platform == "win32":
+            os.startfile(target)  # type: ignore[attr-defined]
+        else:
+            subprocess.Popen(["xdg-open" if sys.platform != "darwin" else "open", target])
+    except Exception:
+        pass
+    return jsonify(batches=[f.name for f in folders], folder=str(target))
+
+
+@app.post("/api/books/<bid>/import-reading")
+def import_reading(bid):
+    """Claude's answer from a chat (pasted text or the .json file's text)."""
+    from .claude_reader import import_answer
+    d = book_dir(bid)
+    text = (request.get_json(force=True) or {}).get("text", "")
+    try:
+        pages = import_answer(text)
+    except Exception as e:
+        return jsonify(error=f"Could not read that answer: {e}"), 400
+    for p in pages:
+        p["source"] = "Claude chat"
+    save_overrides(d, {p["page"]: p for p in pages})
+    built = False
+    if (d / "output" / "digital" / "pages.json").exists():
+        try:
+            rebuild(d)
+            built = True
+        except Exception as e:
+            return jsonify(error=f"Saved, but rebuilding failed: {e}"), 500
+    return jsonify(pages=[p["page"] for p in pages], rebuilt=built, book=book_info(d))
 
 
 @app.get("/api/books/<bid>/progress")

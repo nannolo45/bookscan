@@ -62,8 +62,12 @@ select,input[type=text],input[type=password]{height:44px;border:1px solid var(--
 .proof{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:12px}
 .proofimg{padding:8px;max-height:calc(100vh - 190px);overflow:auto}.proofimg img{width:100%;display:block}
 .hl{position:absolute;outline:3px solid var(--accent);background:rgba(200,80,30,.12);border-radius:3px}
-.prooflines{padding:10px;max-height:calc(100vh - 190px);overflow:auto;display:flex;flex-direction:column;gap:4px}
-.prooflines input{height:34px;font-size:14px}.prooflines input.unsure{background:var(--warn-bg)}.prooflines input.on{outline:2px solid var(--accent)}
+.prooflines{padding:10px;max-height:calc(100vh - 190px);overflow:auto;display:flex;flex-direction:column;gap:10px}
+.pblock{border:1px solid var(--line);border-radius:10px;padding:8px;display:grid;gap:6px}.pblock.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.pblock .kind{font:600 11px/1 system-ui;letter-spacing:.8px;text-transform:uppercase;color:var(--muted)}
+.pblock textarea,.pblock input{width:100%;border:1px solid var(--field);border-radius:8px;padding:6px 8px;background:var(--card);font-size:14px;line-height:1.4;resize:vertical}
+.pblock textarea.code{font:12px/1.4 ui-monospace,Consolas,monospace}
+.hlb{position:absolute;border:1px dashed rgba(180,65,15,.45);cursor:pointer}.hlb.on{border:3px solid var(--accent);background:rgba(200,80,30,.12)}
 .sep{border:0;border-top:1px solid var(--line);margin:8px 0;width:100%}
 .export .label{margin:4px 0 0}.export .chips button{height:32px;padding:0 10px;font-size:13px}
 .ver{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--line)}
@@ -115,6 +119,9 @@ const api = async (method, url, body) => {
   return r.status === 204 ? null : r.json();
 };
 let S = {settings:{}, books:[], langs:{}}, view = {name:'library'}, poll = null, tab = 'text';
+let chatMsg = null;
+const CHAT_BATCH = 10;
+const READERS = [['ocr', 'Read with free OCR'], ['claude-code', 'Read with my Claude plan'], ['claude', 'Read with Claude (API key)']];
 let ver = {images:true, tables:'both', formats:['epub','pdf'], busy:false, msg:''};
 
 function applyTheme() {
@@ -125,7 +132,7 @@ function applyTheme() {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
 async function load() { S = await api('GET', '/api/state'); applyTheme(); render(); }
-function go(v) { view = v; clearInterval(poll); poll = null; render(); }
+function go(v) { if (!view.book || !v.book || view.book.id !== v.book.id) chatMsg = null; view = v; clearInterval(poll); poll = null; render(); }
 
 function ask(title, initial, okLabel) {
   return new Promise(res => {
@@ -197,8 +204,7 @@ function render() {
         <button class="btn" onclick="pick(false)">${I.plus} Add photos</button>
         <select aria-label="Language" onchange="setLang(this.value)">${Object.entries(S.langs).map(([k, n]) => `<option value="${k}" ${k === b.lang ? 'selected' : ''}>${n}</option>`).join('')}</select>
         <select aria-label="How to read the words" title="How to read the words" onchange="setReader(this.value)">
-          <option value="ocr" ${b.reader !== 'claude' ? 'selected' : ''}>Read with free OCR</option>
-          <option value="claude" ${b.reader === 'claude' ? 'selected' : ''}>Read with Claude (more accurate)</option></select>
+          ${READERS.map(([k, n]) => `<option value="${k}" ${b.reader === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
         <span class="grow" style="flex:1"></span>
         <span class="muted">${S.settings.processing === 'server' ? 'Processed on your server' : 'Processed on this computer'}</span>
         <button class="btn primary" ${b.pages.length ? '' : 'disabled'} onclick="digitize()">Digitize book</button>
@@ -250,9 +256,15 @@ function render() {
         <div class="card export">
           <b>Export</b>
           ${dl('pdf', 'PDF', 'rebuilt pages')}${dl('epub', 'EPUB', 'e-reader')}${dl('html', 'HTML', 'web page')}${dl('md', 'Markdown', 'editable text')}${dl('scan', 'PDF', 'scanned pages')}
-          ${f.layout ? `<button class="btn" onclick="proof(view.book)">Proofread the text</button>` : ''}
+          ${f.pages ? `<button class="btn" onclick="proof(view.book)">Proofread pages</button>` : ''}
           <button class="btn primary" onclick="api('POST','/api/books/${b.id}/open-folder')">${I.folder} Open folder</button>
           <span class="muted">The folder also has the images and the cleaned page scans.</span>
+          <hr class="sep">
+          <b>Read it in a Claude chat</b>
+          <span class="muted">No API key needed: pages go out in batches of ${CHAT_BATCH} pictures, ready to drop into claude.ai with the prompt to paste. Bring the answer back here.</span>
+          <button class="btn" onclick="exportChat()">Export pages for a Claude chat</button>
+          <button class="btn" onclick="importDlg()">Import Claude's answer</button>
+          ${chatMsg ? `<span class="${chatMsg.ok ? 'ok' : 'bad'}">${esc(chatMsg.text)}</span>` : ''}
           <hr class="sep">
           <b>Make another version</b>
           <span class="muted">Made from the saved book, no rescanning.</span>
@@ -275,26 +287,21 @@ function render() {
         st.textContent = dark ? 'body{background:#1C1F24;color:#ECEAE4}' : 'body{background:#fff;color:#222}';
         fr.contentDocument.head.appendChild(st); } catch (e) {} };
   } else if (v.name === 'proof') {
-    const b = v.book, L = v.layout, pg = L.pages[v.page], base = `/books/${b.id}/out/`;
-    const pageImg = `${base}pages/page_${String(v.page + 1).padStart(4, '0')}.jpg`;
-    const [W, H] = pg.size;
-    const unsure = pg.lines.filter(l => l.conf < 80 && !l.checked).length;
+    const b = v.book, P = v.spec.pages, pg = P[v.page];
+    const box = bx => bx ? `left:${bx[0] / 10}%;top:${bx[1] / 10}%;width:${(bx[2] - bx[0]) / 10}%;height:${(bx[3] - bx[1]) / 10}%` : 'display:none';
     a.innerHTML = `
       <div class="top"><button class="icon" aria-label="Back" onclick="go({name:'result', book:view.book})">${I.back}</button>
-        <h2 class="grow">Proofread · page ${v.page + 1} of ${L.pages.length}</h2>
+        <h2 class="grow">Proofread · page ${v.page + 1} of ${P.length}${pg.source ? ` <span class="muted">(${esc(pg.source)})</span>` : ''}</h2>
         <button class="btn" ${v.page ? '' : 'disabled'} onclick="proofGo(-1)">Previous</button>
-        <button class="btn" ${v.page < L.pages.length - 1 ? '' : 'disabled'} onclick="proofGo(1)">Next</button>
-        <button class="btn primary" onclick="proofSave()">${v.saving ? I.spin + ' Saving…' : 'Save and rebuild'}</button></div>
-      <p class="sub">${unsure ? `${unsure} line${unsure > 1 ? 's' : ''} the reader was unsure about ${unsure > 1 ? 'are' : 'is'} marked. ` : ''}Click a line to see it on the page. ${v.msg ? esc(v.msg) : ''}</p>
+        <button class="btn" ${v.page < P.length - 1 ? '' : 'disabled'} onclick="proofGo(1)">Next</button>
+        <button class="btn primary" ${v.saving ? 'disabled' : ''} onclick="proofSave()">${v.saving ? I.spin + ' Rebuilding…' : 'Save and rebuild'}</button></div>
+      <p class="sub">Click a part of the page to find its text. *word* is italic, **word** is bold. ${v.msg ? esc(v.msg) : ''}</p>
       <div class="proof">
         <div class="card proofimg"><div style="position:relative">
-          <img src="${pageImg}" onerror="this.src='/api/books/${b.id}/thumb/${b.pages[v.page] || b.pages[0]}'" alt="Page ${v.page + 1}">
-          ${v.sel != null ? (() => { const [x0, y0, x1, y1] = pg.lines[v.sel].box;
-            return `<div class="hl" style="left:${x0 / W * 100}%;top:${y0 / H * 100}%;width:${(x1 - x0) / W * 100}%;height:${(y1 - y0) / H * 100}%"></div>`; })() : '<div class="hl" style="display:none"></div>'}
+          <img src="/api/books/${b.id}/page-image/${v.page + 1}" alt="Page ${v.page + 1}">
+          ${pg.blocks.map((bl, i) => `<div class="hlb ${v.sel === i ? 'on' : ''}" style="${box(bl.box)}" onclick="proofSel(${i}, true)"></div>`).join('')}
         </div></div>
-        <div class="card prooflines">${pg.lines.map((l, i) => `
-          <input type="text" class="${l.conf < 80 && !l.checked ? 'unsure' : ''} ${v.sel === i ? 'on' : ''}" value="${esc(v.edits[v.page + ':' + i] ?? l.text)}"
-            onfocus="proofSel(${i})" oninput="view.edits['${v.page}:${i}'] = this.value">`).join('')}</div>
+        <div class="card prooflines">${pg.blocks.map((bl, i) => blockEditor(bl, i, v.sel === i)).join('') || '<span class="muted">Nothing was read on this page.</span>'}</div>
       </div>`;
   } else if (v.name === 'settings') {
     const s = S.settings;
@@ -315,16 +322,20 @@ function render() {
         <div><button class="btn" onclick="testSrv()">Save and test</button> <span id="srvMsg"></span></div>
         <span class="muted">Both are shown in the server's log when it starts.</span></div>` : ''}
       <div class="label">Reading the words</div>
-      <div class="card" style="max-width:520px">
-        <label class="choice"><input type="radio" name="reader" ${s.reader !== 'claude' ? 'checked' : ''} onchange="saveSet({reader:'ocr'})"><span><b>Free OCR</b> (Tesseract)<br><span class="muted">Works offline at no cost. Expect some misread words on photos.</span></span></label>
-        <label class="choice"><input type="radio" name="reader" ${s.reader === 'claude' ? 'checked' : ''} onchange="saveSet({reader:'claude'})"><span><b>Claude</b><br><span class="muted">Much more accurate on curved pages and small print. Uses your Anthropic API key and costs a little per page. You can still switch each book.</span></span></label>
+      <div class="card" style="max-width:560px">
+        <label class="choice"><input type="radio" name="reader" ${s.reader === 'ocr' ? 'checked' : ''} onchange="saveSet({reader:'ocr'})"><span><b>Free OCR</b> (Tesseract)<br><span class="muted">Works offline at no cost. Expect misread words on photos and simpler layouts.</span></span></label>
+        <label class="choice"><input type="radio" name="reader" ${s.reader === 'claude-code' ? 'checked' : ''} onchange="saveSet({reader:'claude-code'})"><span><b>My Claude plan</b> (Claude Code on this computer)<br><span class="muted">Claude reads each page, layout included. Uses your Pro, Max or Ultra plan's limits, no API key. Always runs on this computer.</span></span></label>
+        <label class="choice"><input type="radio" name="reader" ${s.reader === 'claude' ? 'checked' : ''} onchange="saveSet({reader:'claude'})"><span><b>Claude with an API key</b><br><span class="muted">Same reading, billed per page to an Anthropic API key. Works on your server too.</span></span></label>
       </div>
-      <div class="form" style="margin-top:16px">
-        ${s.processing === 'server'
-          ? `<span class="muted">On your server, Claude uses the server's key: set <code>ANTHROPIC_API_KEY</code> in its docker-compose.yml.</span>`
-          : `<label>Anthropic API key ${s.anthropic_key_set ? '(saved)' : ''}<input type="password" id="claudeKey" placeholder="${s.anthropic_key_set ? 'Saved. Paste a new key to replace it' : 'sk-ant-…'}"></label>
-             <span class="muted">Create one at console.anthropic.com → API keys.</span>`}
-        <div><button class="btn" onclick="testClaude()">${s.processing === 'server' ? 'Check the server' : 'Save and test'}</button> <span id="claudeMsg"></span></div>
+      <div class="form" style="margin-top:16px;max-width:560px">
+        ${s.reader === 'claude-code'
+          ? `<span class="muted">One-time setup: install Claude Code (Windows PowerShell: <code>irm https://claude.ai/install.ps1 | iex</code>; Fedora: <code>curl -fsSL https://claude.ai/install.sh | bash</code>), open a terminal, run <code>claude</code> and sign in with your Claude account. Bookscan only starts the official <code>claude</code> program; it never sees your sign-in.</span>`
+          : s.reader === 'claude' ? (s.processing === 'server'
+            ? `<span class="muted">On your server, Claude uses the server's key: set <code>ANTHROPIC_API_KEY</code> in its docker-compose.yml.</span>`
+            : `<label>Anthropic API key ${s.anthropic_key_set ? '(saved)' : ''}<input type="password" id="claudeKey" placeholder="${s.anthropic_key_set ? 'Saved. Paste a new key to replace it' : 'sk-ant-…'}"></label>
+               <span class="muted">Create one at console.anthropic.com → API keys. Max and Ultra plans include monthly API credit you can use there.</span>`)
+          : `<span class="muted">Without Claude here, you can still have pages read in a Claude chat: open a digitized book and use "Export pages for a Claude chat".</span>`}
+        ${s.reader !== 'ocr' ? `<div><button class="btn" onclick="testClaude()">${s.reader === 'claude-code' ? 'Check Claude Code' : s.processing === 'server' ? 'Check the server' : 'Save and test'}</button> <span id="claudeMsg"></span></div>` : ''}
       </div>
       <p class="muted" style="margin-top:28px">Bookscan ${esc(S.version)}</p>`;
   }
@@ -334,31 +345,99 @@ async function setReader(r) { view.book = await api('PATCH', `/api/books/${view.
 async function testClaude() {
   const k = $('#claudeKey');
   if (k && k.value.trim()) await saveSet({anthropic_key: k.value.trim()});
-  $('#claudeMsg').textContent = 'Testing…';
-  const r = await api('POST', '/api/test-claude');
+  $('#claudeMsg').textContent = 'Testing… (Claude Code can take a minute)';
+  const r = await api('POST', '/api/test-claude', {reader: S.settings.reader});
   $('#claudeMsg').textContent = r.message; $('#claudeMsg').className = r.ok ? 'ok' : 'bad';
 }
-async function proof(book) {
-  const layout = await (await fetch(`/books/${book.id}/out/digital/layout.json?t=${Date.now()}`)).json();
-  go({name:'proof', book, layout, page:0, sel:null, edits:{}});
+async function exportChat() {
+  chatMsg = {ok:true, text:'Preparing the pictures…'}; render();
+  try { const r = await api('POST', `/api/books/${view.book.id}/export-chat`);
+    chatMsg = {ok:true, text:`${r.batches.length} batch${r.batches.length === 1 ? '' : 'es'} in ${r.folder}. Open "HOW TO USE.txt" there.`}; }
+  catch (e) { chatMsg = {ok:false, text:'Could not export: ' + e.message.slice(0, 200)}; }
+  render();
 }
-function proofGo(d) { view.page += d; view.sel = null; render(); }
-function proofSel(i) {
+function importDlg() {
+  const d = document.createElement('dialog');
+  d.innerHTML = `<b>Import Claude's answer</b>
+    <p class="muted">Paste Claude's whole reply, or pick the .json file it gave you. You can import each batch as it comes.</p>
+    <textarea id="impText" style="width:100%;height:180px;border:1px solid var(--field);border-radius:8px;padding:8px;background:var(--card);font:12px ui-monospace,Consolas,monospace" placeholder="{&quot;pages&quot;: [ … ]}"></textarea>
+    <div style="display:flex;gap:8px;margin-top:10px;align-items:center"><button class="btn" id="impFile">Pick a file</button><span class="grow" style="flex:1"></span>
+    <button class="btn" id="impNo">Cancel</button><button class="btn primary" id="impOk">Import</button></div><p id="impMsg" class="bad"></p>`;
+  document.body.appendChild(d); d.showModal();
+  const close = () => { d.close(); d.remove(); };
+  d.querySelector('#impNo').onclick = close;
+  d.querySelector('#impFile').onclick = () => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.json,.txt,.md';
+    f.onchange = async () => { if (f.files[0]) d.querySelector('#impText').value = await f.files[0].text(); }; f.click(); };
+  d.querySelector('#impOk').onclick = async () => {
+    const btn = d.querySelector('#impOk'); btn.disabled = true; btn.innerHTML = I.spin + ' Rebuilding…';
+    try { const r = await api('POST', `/api/books/${view.book.id}/import-reading`, {text: d.querySelector('#impText').value});
+      close(); view.book = r.book;
+      chatMsg = {ok:true, text:`Imported page${r.pages.length === 1 ? '' : 's'} ${r.pages.join(', ')}.` + (r.rebuilt ? ' PDF, EPUB and HTML rebuilt.' : ' They are used when you digitize the book.')};
+      render(); }
+    catch (e) { btn.disabled = false; btn.textContent = 'Import';
+      let m = e.message; try { m = JSON.parse(m).error || m; } catch (_) {}
+      d.querySelector('#impMsg').textContent = m.slice(0, 300); }
+  };
+}
+const KIND = {text:'Text', header:'Running header', pagenum:'Page number', figure:'Picture', table:'Table', toc:'Contents', index:'Index', rule:'Line'};
+function blockEditor(bl, i, on) {
+  const head = `<span class="kind">${KIND[bl.type] || bl.type}${bl.id ? ' · ' + esc(bl.id) : ''}</span>`;
+  const rows = t => Math.max(1, Math.ceil((t || '').length / 60) + (t || '').split('\n').length - 1);
+  let body;
+  if (bl.type === 'text') body = (bl.items || []).map((it, k) => `<span class="muted">${esc(it.type)}</span>
+      <textarea rows="${rows(it.text)}" onfocus="proofSel(${i})" oninput="proofEdit(${i}, ${k}, this.value)">${esc(it.text || '')}</textarea>`).join('');
+  else if (bl.type === 'header' || bl.type === 'pagenum') body = `<input type="text" value="${esc(bl.text || '')}" onfocus="proofSel(${i})" oninput="proofEdit(${i}, -1, this.value)">`;
+  else if (bl.type === 'figure' || bl.type === 'rule') body = '';
+  else if ((bl.type === 'index' || bl.type === 'toc') && Array.isArray(bl.entries)) {
+    const t = bl.entries.map(e => e.join(' | ')).join('\n');
+    body = `<span class="muted">One entry per line: ${bl.type === 'toc' ? 'level | title | page' : 'term | pages'}</span>
+      <textarea class="code" rows="${Math.min(16, bl.entries.length + 1)}" onfocus="proofSel(${i})" oninput="proofEntries(${i}, this.value)">${esc(t)}</textarea>`; }
+  else { const {type, box, ...rest} = bl;
+    body = `<textarea class="code" rows="${Math.min(14, JSON.stringify(rest, null, 1).split('\n').length)}" onfocus="proofSel(${i})" oninput="proofJson(${i}, this)">${esc(JSON.stringify(rest, null, 1))}</textarea>`; }
+  return `<div class="pblock ${on ? 'on' : ''}" data-i="${i}" onclick="proofSel(${i})">${head}${body}</div>`;
+}
+async function proof(book) {
+  const spec = await (await fetch(`/api/books/${book.id}/pages?t=${Date.now()}`)).json();
+  go({name:'proof', book, spec, page:0, sel:null, dirty:false});
+}
+function proofGo(d) {
+  if (view.dirty && !confirm('This page has unsaved changes. Leave them?')) return;
+  view.spec = view.saved ? JSON.parse(view.saved) : view.spec; view.saved = null;
+  view.page += d; view.sel = null; view.dirty = false; view.msg = ''; render();
+}
+function proofSel(i, scroll) {
   if (view.sel === i) return;
   view.sel = i;
-  const hl = document.querySelector('.hl'), [W, H] = view.layout.pages[view.page].size, [x0, y0, x1, y1] = view.layout.pages[view.page].lines[i].box;
-  const box = `left:${x0 / W * 100}%;top:${y0 / H * 100}%;width:${(x1 - x0) / W * 100}%;height:${(y1 - y0) / H * 100}%`;
-  hl.style.cssText = box;
-  document.querySelectorAll('.prooflines input').forEach((el, j) => el.classList.toggle('on', j === i));
-  const h = document.querySelector('.hl'); if (h) h.scrollIntoView({block:'center', behavior:'smooth'});
+  document.querySelectorAll('.hlb').forEach((el, j) => el.classList.toggle('on', j === i));
+  document.querySelectorAll('.pblock').forEach(el => el.classList.toggle('on', +el.dataset.i === i));
+  const el = scroll ? document.querySelector(`.pblock[data-i="${i}"]`) : document.querySelectorAll('.hlb')[i];
+  if (el) el.scrollIntoView({block:'nearest', behavior:'smooth'});
+}
+function markDirty() { if (!view.dirty) { view.saved = view.saved || JSON.stringify(view.spec); view.dirty = true; } }
+function proofEdit(i, k, val) {
+  markDirty();
+  const bl = view.spec.pages[view.page].blocks[i];
+  if (k < 0) bl.text = val; else bl.items[k].text = val;
+}
+function proofEntries(i, val) {
+  markDirty();
+  const bl = view.spec.pages[view.page].blocks[i];
+  bl.entries = val.split('\n').filter(l => l.trim()).map(l => { const c = l.split('|').map(x => x.trim());
+    return bl.type === 'toc' ? [parseInt(c[0]) || 1, c[1] || '', c[2] || ''] : [c[0], c.slice(1).join(' | ')]; });
+}
+function proofJson(i, ta) {
+  markDirty();
+  try { const v = JSON.parse(ta.value), bl = view.spec.pages[view.page].blocks[i];
+    view.spec.pages[view.page].blocks[i] = {type: bl.type, box: bl.box, ...v}; ta.style.borderColor = ''; }
+  catch (e) { ta.style.borderColor = 'var(--accent)'; }
 }
 async function proofSave() {
-  const edits = Object.entries(view.edits).map(([k, text]) => { const [page, line] = k.split(':'); return {page: +page + 1, line: +line, text}; });
+  const n = view.page + 1;
   view.saving = true; render();
   try {
-    const r = await api('PUT', `/api/books/${view.book.id}/proofread`, {edits});
-    view.book = r.book; view.edits = {}; view.msg = `Saved ${r.changed} correction${r.changed === 1 ? '' : 's'}; PDF, HTML and EPUB rebuilt.`;
-    view.layout = await (await fetch(`/books/${view.book.id}/out/digital/layout.json?t=${Date.now()}`)).json();
+    view.book = await api('PUT', `/api/books/${view.book.id}/pages/${n}`, view.spec.pages[view.page]);
+    view.spec = await (await fetch(`/api/books/${view.book.id}/pages?t=${Date.now()}`)).json();
+    view.dirty = false; view.saved = null; view.msg = 'Saved. PDF, EPUB and HTML rebuilt.';
   } catch (e) { view.msg = 'Could not save: ' + e.message.slice(0, 200); }
   view.saving = false; render();
 }

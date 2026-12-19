@@ -27,8 +27,9 @@ class Job:
     prep: PrepOptions = field(default_factory=PrepOptions)
     outputs: tuple[str, ...] = ("pdf", "md", "html", "epub")
     photos: list[Path] | None = None  # explicit page order; default: files in photos_dir by name
-    reader: str = "ocr"           # "ocr" (free Tesseract) or "claude" (Claude reads the words)
+    reader: str = "ocr"           # "ocr" (free Tesseract), "claude" (API key) or "claude-code" (your Claude plan)
     api_key: str | None = None    # Anthropic API key for reader="claude"
+    overrides: dict | None = None  # {page number: page spec} read in a Claude chat or proofread
 
 
 def safe_name(title: str) -> str:
@@ -84,10 +85,6 @@ def run(job: Job, log=print) -> dict[str, Path]:
     with ThreadPoolExecutor(workers) as pool:
         for n, _ in enumerate(pool.map(ocr, range(len(pages))), 1):
             log(f"  reading page {n}/{len(pages)}")
-    if job.reader == "claude":
-        from . import claude_reader
-        log("  Claude is reading the words of each page")
-        claude_reader.read_book(pages, rows, job.api_key, log=log)
     # The photos with hidden text, for when the page must look exactly like the scan.
     searchable = out / f"{safe_name(job.title)} (scanned pages).pdf"
     build_pdf(pages, rows, searchable, job.title)
@@ -98,31 +95,69 @@ def run(job: Job, log=print) -> dict[str, Path]:
         log(f"Done in {time.time() - t0:.0f}s")
         return results
 
-    engine = choose_engine(job.engine)
-    log(f"3/4 Finding headings, pictures and tables ({engine} engine)")
+    log("3/4 Finding columns, headings, pictures and tables")
+    from . import ocr_layout
     text_dir = out / "digital"
     if text_dir.exists():
         shutil.rmtree(text_dir)
-    if engine == "docling":
-        md = extract_docling.extract_book(searchable, text_dir, job.languages, log=log)
+    text_dir.mkdir(parents=True)
+    ocr_spec = ocr_layout.book_spec(pages, rows, log=log)
+    if job.reader in ("claude", "claude-code"):
+        from . import claude_reader
+        log("  Claude is reading the pages")
+        spec = claude_reader.read_book(pages, job.reader, job.api_key, log=log,
+                                       fallback=lambda i: dict(ocr_spec["pages"][i], source="OCR"))
+        for i, pg in enumerate(spec["pages"]):
+            pg.setdefault("source", "Claude")
     else:
-        md = extract_basic.extract_book(pages, text_dir, job.languages, log=log, ocr_rows=rows)
-    results["md"] = md
+        spec = ocr_spec
+    if job.overrides:
+        merge_pages(spec, job.overrides)
 
     log("4/4 Rebuilding the pages and writing PDF, HTML and EPUB")
-    from . import replica
-    layout = replica.build_layout(pages, rows, text_dir, log=log)
-    results["pdf"] = replica.render_pdf(layout, out / f"{safe_name(job.title)}.pdf", job.title, job.prep.page_width_mm)
-    # book.md is the master (tables kept as text and picture); the main HTML/EPUB
-    # are made from a clean copy of it. Other versions: see versions.py.
-    from .versions import VersionOptions, transform
-    view = text_dir / "book.view.md"
-    view.write_text(transform(md.read_text(encoding="utf-8"), VersionOptions()), encoding="utf-8")
-    if "html" in job.outputs:
-        results["html"] = to_html(view, job.title).rename(text_dir / "book.html")
-    if "epub" in job.outputs:
-        lang = LANG_CODES.get(job.languages.split("+")[0], "en")
-        results["epub"] = to_epub(view, out / f"{safe_name(job.title)}.epub", job.title, lang)
-    view.unlink()
+    results.update(build_outputs(spec, pages, out, job.title, job.languages, job.outputs))
+    if job.engine == "docling" and choose_engine("docling") == "docling":
+        # Optional: Docling's own Markdown (tables rebuilt as text) next to ours
+        extract_docling.extract_book(searchable, out / "docling", job.languages, log=log)
     log(f"Done in {time.time() - t0:.0f}s")
     return results
+
+
+def merge_pages(spec: dict, pages: dict) -> None:
+    """Put pages read elsewhere (a Claude chat, proofreading) over the pages of the spec."""
+    for k, pg in pages.items():
+        n = int(k)
+        if 1 <= n <= len(spec["pages"]):
+            spec["pages"][n - 1] = dict(pg, page=n)
+
+
+def build_outputs(spec: dict, pages: list[Path], out: Path, title: str, languages: str = "eng",
+                  outputs=("pdf", "md", "html", "epub")) -> dict[str, Path]:
+    """Typeset the book from its page spec: rebuilt PDF, Markdown master, HTML and EPUB."""
+    from . import pagespec
+    from .versions import VersionOptions, transform
+    text_dir = out / "digital"
+    text_dir.mkdir(parents=True, exist_ok=True)
+    images = text_dir / "images"
+    if images.exists():
+        shutil.rmtree(images)
+    for pg in spec["pages"]:  # boxes Claude read are approximate: tighten them to the pictures
+        pg["snap"] = pg.get("source", spec.get("source")) != "OCR"
+    pagespec.crop_figures(spec, pages, images)
+    pagespec.save(spec, text_dir / "pages.json")
+    res: dict[str, Path] = {}
+    res["pdf"] = pagespec.render_pdf(spec, text_dir, out / f"{safe_name(title)}.pdf", title)
+    md = text_dir / "book.md"
+    md.write_text(pagespec.to_markdown(spec), encoding="utf-8")
+    res["md"] = md
+    # book.md is the master (tables kept as text and picture); the main HTML/EPUB
+    # are made from a clean copy of it. Other versions: see versions.py.
+    view = text_dir / "book.view.md"
+    view.write_text(transform(md.read_text(encoding="utf-8"), VersionOptions()), encoding="utf-8")
+    if "html" in outputs:
+        res["html"] = to_html(view, title).replace(text_dir / "book.html")
+    if "epub" in outputs:
+        lang = LANG_CODES.get(languages.split("+")[0], "en")
+        res["epub"] = to_epub(view, out / f"{safe_name(title)}.epub", title, lang)
+    view.unlink()
+    return res
