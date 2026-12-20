@@ -50,6 +50,8 @@ object Updater {
         _state.value = try {
             val r = fetchLatest()
             if (r.versionCode > BuildConfig.VERSION_CODE) State.Available(r) else State.UpToDate
+        } catch (e: java.io.FileNotFoundException) {
+            State.Failed("No update has been published on GitHub yet.")
         } catch (e: Exception) {
             State.Failed("Could not check for updates: ${e.message}")
         }
@@ -129,6 +131,7 @@ object Updater {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000; conn.readTimeout = 30_000
         conn.instanceFollowRedirects = true  // github.com redirects to its download host
+        if (conn.responseCode == 404) throw java.io.FileNotFoundException(url)
         if (conn.responseCode != 200) throw IllegalStateException("HTTP ${conn.responseCode}")
         return conn
     }
