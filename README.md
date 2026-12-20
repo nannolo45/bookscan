@@ -23,6 +23,12 @@ Get the builds from [Releases](../../releases) ("latest build" is updated on eve
 * `Bookscan-linux-x86_64.tar.gz` or `Bookscan-x86_64.AppImage`: Linux
 * `Bookscan.apk`: Android (allow "install unknown apps" for your browser or file manager)
 
+The Android app updates itself: each time it opens it checks the "latest build" release
+(`version.json`) and offers an **Update** button. The first update asks you to allow Bookscan
+to install apps; on Android 12 and newer later updates install without a confirmation screen.
+This needs the repository secrets `ANDROID_KEYSTORE_B64` and `ANDROID_KEYSTORE_PASSWORD`, so
+every build is signed with the same key (without them CI skips `version.json`).
+
 Every push builds all three with GitHub Actions (see the Actions tab).
 
 ## Process on a NAS

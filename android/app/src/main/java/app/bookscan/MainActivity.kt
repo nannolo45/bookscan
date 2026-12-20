@@ -212,6 +212,7 @@ fun LibraryScreen(vm: BookViewModel) {
         }
         Text("Photograph a book page by page. Get a searchable PDF, editable text and every picture.",
             color = Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp, bottom = 20.dp))
+        UpdateBanner(vm)
         if (books.isNotEmpty()) Text("YOUR BOOKS", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
         LazyColumn(Modifier.weight(1f).padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(books, key = { it.id }) { b -> BookCard(b) { vm.go(if (b.isDigitized()) Screen.Result(b.id) else Screen.Pages(b.id)) } }
@@ -649,7 +650,57 @@ fun SettingsScreen(vm: BookViewModel) {
                     }
                 }
             }
+            SectionLabel("App updates")
+            UpdateSection(vm)
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/** Shown on the library screen only while there is a new version to install. */
+@Composable
+fun UpdateBanner(vm: BookViewModel) {
+    val state by vm.update.collectAsStateWithLifecycle()
+    val s = state
+    if (s !is Updater.State.Available && s !is Updater.State.Downloading && s !is Updater.State.Installing) return
+    Row(Modifier.fillMaxWidth().padding(bottom = 16.dp).clip(RoundedCornerShape(14.dp)).background(CardBg)
+        .border(1.dp, Accent, RoundedCornerShape(14.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.SystemUpdate, null, tint = Accent)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text("New version available", fontWeight = FontWeight.SemiBold, color = Ink)
+            Text(when (s) {
+                is Updater.State.Available -> "Version ${s.release.versionName}"
+                is Updater.State.Downloading -> "Downloading… ${s.percent}%"
+                else -> "Installing…"
+            }, fontSize = 13.sp, color = Muted)
+        }
+        if (s is Updater.State.Available) Button({ vm.installUpdate(s.release) }, shape = RoundedCornerShape(12.dp)) { Text("Update") }
+    }
+}
+
+@Composable
+fun UpdateSection(vm: BookViewModel) {
+    val state by vm.update.collectAsStateWithLifecycle()
+    val s = state
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardBg).border(1.dp, Line, RoundedCornerShape(14.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Bookscan ${Updater.currentVersion}", fontWeight = FontWeight.SemiBold, color = Ink)
+        Text(when (s) {
+            Updater.State.Idle -> "Checks GitHub for a new version each time the app opens."
+            Updater.State.Checking -> "Checking for updates…"
+            Updater.State.UpToDate -> "You have the latest version."
+            is Updater.State.Available -> "Version ${s.release.versionName} is available."
+            is Updater.State.Downloading -> "Downloading version ${s.release.versionName}… ${s.percent}%"
+            Updater.State.Installing -> "Installing…"
+            is Updater.State.Failed -> s.message
+        }, fontSize = 13.sp, color = if (s is Updater.State.Failed) Accent else Muted)
+        when (s) {
+            is Updater.State.Available -> Button({ vm.installUpdate(s.release) }, Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp)) { Text("Update now") }
+            Updater.State.Checking, is Updater.State.Downloading, Updater.State.Installing -> {}
+            else -> OutlinedButton(vm::checkForUpdate, Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(14.dp)) {
+                Text("Check for updates", color = Ink)
+            }
         }
     }
 }

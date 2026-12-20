@@ -43,6 +43,14 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
 
     private var job: Job? = null
 
+    val update: StateFlow<Updater.State> = Updater.state
+
+    init { checkForUpdate() }
+
+    fun checkForUpdate() { viewModelScope.launch { Updater.check() } }
+
+    fun installUpdate(r: Updater.Release) { viewModelScope.launch { Updater.update(getApplication(), r) } }
+
     fun saveSettings(s: Settings) { Settings.save(getApplication(), s); _settings.value = Settings.load(getApplication()) }
 
     /** Handles a scanned or opened pairing code. Returns false if it is not one. */

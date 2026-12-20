@@ -102,6 +102,15 @@ jobs:
       - name: Upload to release
         if: github.event_name != 'pull_request'
         run: gh release upload "$RELEASE" Bookscan.apk --clobber --repo "$GITHUB_REPOSITORY"
+      # The app checks version.json in the "latest" release to update itself. Uploaded after the APK,
+      # and only for builds signed with the fixed release key: a debug-signed APK cannot update.
+      - name: Publish update info for the app
+        if: github.event_name != 'pull_request' && env.BOOKSCAN_KEYSTORE != ''
+        run: |
+          printf '{"versionCode": %s, "versionName": "0.1.%s", "sha256": "%s", "commit": "%s"}\n' \
+            "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_NUMBER" "$(sha256sum Bookscan.apk | cut -d' ' -f1)" "$GITHUB_SHA" > version.json
+          cat version.json
+          gh release upload "$RELEASE" version.json --clobber --repo "$GITHUB_REPOSITORY"
 
   # Processing server image for a NAS or any Docker host (x86 and ARM, e.g. UGREEN DH4300 Plus):
   # ghcr.io/<owner>/bookscan-server:latest (pushes to main) and :<tag> for v* tags.
