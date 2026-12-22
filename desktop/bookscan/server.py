@@ -114,7 +114,11 @@ def load_jobs() -> None:
             continue
         job.update(base=f.parent, log=[], results={k: Path(v) for k, v in job.get("results", {}).items()})
         JOBS[job["id"]] = job
-        if job["state"] in ("queued", "processing"):
+        if job["state"] == "processing" and job.get("attempts", 0) >= 3:
+            job.update(state="error", error="The server stopped 3 times while working on this book, most likely "
+                       "out of memory. Pages Claude already read are kept; give the container more memory and digitize again.")
+            save_job(job)
+        elif job["state"] in ("queued", "processing"):
             # Interrupted: run it again. Pages Claude already read come from its cache.
             job.update(state="queued", stage=0, page=0)
             QUEUE.put(job["id"])
@@ -226,11 +230,20 @@ def start_job(job_id):
     return jsonify(state="queued"), 202
 
 
+def status_message(job: dict) -> str:
+    """The latest log line, with the step it belongs to: each step counts through all the pages."""
+    line = job["log"][-1].strip() if job["log"] else ""
+    if job["state"] == "processing" and job.get("stage") and not re.match(r"\d/4", line):
+        names = {1: "cleaning up photos", 2: "reading the text", 3: "page layout", 4: "building the book"}
+        return f"Step {job['stage']} of 4 ({names.get(job['stage'], '')}): {line}"
+    return re.sub(r"^(\d)/4 ", r"Step \1 of 4: ", line)
+
+
 @app.get("/api/jobs/<job_id>")
 def job_status(job_id):
     job = get_job(job_id)
     return jsonify(state=job["state"], stage=job["stage"], page=job["page"], total=job["total"],
-                   message=job["log"][-1] if job["log"] else "", error=job["error"],
+                   message=status_message(job), error=job["error"],
                    files=sorted(job["results"]))
 
 
@@ -286,6 +299,7 @@ def worker():
         if not job:
             continue
         job["state"] = "processing"
+        job["attempts"] = job.get("attempts", 0) + 1
         save_job(job)
 
         def log(msg: str):
