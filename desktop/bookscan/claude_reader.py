@@ -221,6 +221,10 @@ def find_claude_code() -> str | None:
 def _cc_env() -> dict:
     # Use the account Claude Code is signed in with (your plan), not an API key that may be set.
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+    if tok := "".join(env.get("CLAUDE_CODE_OAUTH_TOKEN", "").split()).strip("\"'"):
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = tok  # pasted tokens often pick up spaces, line breaks or quotes
+    else:
+        env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
     return env
 
 
@@ -237,7 +241,8 @@ def _run_cc(args: list[str], cwd: str, timeout: int) -> dict:
     except json.JSONDecodeError:
         raise RuntimeError((p.stderr or out or f"claude exited with code {p.returncode}").strip()[:300])
     if data.get("is_error"):
-        raise RuntimeError(str(data.get("result") or "Claude Code reported an error")[:300])
+        raise RuntimeError(str(data.get("result") or "; ".join(map(str, data.get("errors") or []))
+                               or "Claude Code reported an error")[:300])
     return data
 
 
@@ -271,7 +276,8 @@ def check_claude_code() -> str | None:
     except Exception as e:
         msg = str(e)
         if re.search(r"log ?in|sign ?in|auth|credential", msg, re.I):
-            return "Claude Code is installed but not signed in: run `claude` in a terminal and sign in, then try again."
+            return ("Claude Code is installed but not signed in: run `claude` in a terminal and sign in, then try again. "
+                    f"(Claude Code said: {msg[:160]})")
         return f"Claude Code could not run: {msg}"
 
 

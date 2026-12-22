@@ -138,9 +138,17 @@ def check_claude():
     from .claude_reader import check_claude_code, check_key
     if request.args.get("reader") == "claude-code":
         err = check_claude_code()
+        detail = err.split("(Claude Code said:", 1)[1].rstrip(")").strip() if err and "(Claude Code said:" in err else ""
         if err and "not signed in" in err:
-            err = ("Claude Code on the server is not signed in. On your computer run `claude setup-token`, "
-                   "put the token in CLAUDE_CODE_OAUTH_TOKEN in docker-compose.yml and restart the container.")
+            if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "").strip():
+                err = ("The server has a CLAUDE_CODE_OAUTH_TOKEN but Claude rejected it. Run `claude setup-token` "
+                       "again and paste the whole token (one line, no spaces), then recreate the container.")
+            else:
+                err = ("The server has no CLAUDE_CODE_OAUTH_TOKEN. On your computer run `claude setup-token`, put the "
+                       "token in docker-compose.yml under environment, then recreate the container (a plain restart "
+                       "keeps the old settings).")
+            if detail:
+                err += f" Claude Code said: {detail}"
         return jsonify(ok=err is None, message=err or "Claude Code on the server is signed in and ready.")
     key = os.environ.get("ANTHROPIC_API_KEY")
     err = check_key(key) if key else "The server has no ANTHROPIC_API_KEY (set it in docker-compose.yml)."
