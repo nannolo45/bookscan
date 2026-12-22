@@ -243,7 +243,7 @@ fun BookCard(b: Book, onClick: () -> Unit) {
         .border(1.dp, Line, RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(56.dp, 74.dp).clip(RoundedCornerShape(4.dp)).background(LocalPalette.current.chip)) {
-            b.pages().firstOrNull()?.let { Thumb(it, Modifier.fillMaxSize()) }
+            b.pages().firstOrNull()?.let { Thumb(it, Modifier.fillMaxSize(), scale = ContentScale.Crop) }
         }
         Column(Modifier.padding(start = 14.dp).weight(1f)) {
             Text(b.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
@@ -253,7 +253,7 @@ fun BookCard(b: Book, onClick: () -> Unit) {
 }
 
 @Composable
-fun Thumb(file: File, modifier: Modifier = Modifier, maxSide: Int = 300) {
+fun Thumb(file: File, modifier: Modifier = Modifier, maxSide: Int = 300, scale: ContentScale = ContentScale.Fit) {
     val img by produceState<ImageBitmap?>(null, file, file.lastModified()) {
         value = withContext(Dispatchers.IO) {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -263,7 +263,7 @@ fun Thumb(file: File, modifier: Modifier = Modifier, maxSide: Int = 300) {
             BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = s })?.asImageBitmap()
         }
     }
-    img?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
+    img?.let { Image(it, null, modifier, contentScale = scale) }
 }
 
 @Composable
@@ -336,7 +336,7 @@ fun PagesScreen(vm: BookViewModel, initial: Book) {
         AlertDialog(
             onDismissRequest = { selected = null },
             title = { Text("Page ${i + 1}") },
-            text = { Thumb(pages[i], Modifier.fillMaxWidth().aspectRatio(0.75f), maxSide = 1200) },
+            text = { Thumb(pages[i], Modifier.fillMaxWidth().heightIn(max = 520.dp), maxSide = 1600) },
             confirmButton = {
                 Row {
                     if (i > 0) TextButton({ vm.movePage(book, i, i - 1); selected = i - 1 }) { Text("Move earlier") }

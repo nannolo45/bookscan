@@ -11,3 +11,4 @@ android/app/build/
 android/local.properties
 *.apk
 android/.kotlin/
+*.egg-info/
