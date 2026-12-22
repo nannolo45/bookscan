@@ -70,7 +70,11 @@ from that file.
   Claude Code program on your computer, which uses your Pro, Max or Ultra plan's limits.
   One-time setup: install Claude Code (Windows PowerShell:
   `irm https://claude.ai/install.ps1 | iex`; Linux: `curl -fsSL https://claude.ai/install.sh | bash`), run `claude` in a terminal and sign in. Bookscan never
-  sees or stores your sign-in. This always runs on your computer, also when a server is set.
+  sees or stores your sign-in. In the desktop app this always runs on your computer, also when a server is set.
+  **On the server (for the phone):** the Docker image includes Claude Code. On your computer run
+  `claude setup-token`, sign in, and put the token it prints in `CLAUDE_CODE_OAUTH_TOKEN` in
+  docker-compose.yml, then restart the container. In the phone's Settings choose *My Claude plan*
+  and tap *Check Claude on the server*.
 * **Claude with an API key**: the same reading, billed per page to an Anthropic API key
   (console.anthropic.com; Max and Ultra plans include monthly API credit). Also works on the
   server: set `ANTHROPIC_API_KEY` in docker-compose.yml.

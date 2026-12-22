@@ -23,6 +23,8 @@ data class Book(
         pagesDir.listFiles { f -> f.extension == "jpg" }?.sortedBy { it.name } ?: emptyList()
     fun isDigitized() = File(outDir, ".done").exists()
     fun markDigitized() = File(outDir, ".done").writeText("ok")
+    /** True if some pages are plain camera photos, not already cropped by the document scanner. */
+    fun hasRawPhotos() = File(dir, "raw_photos").exists()
 }
 
 class BookStore(private val context: Context) {
@@ -52,8 +54,10 @@ class BookStore(private val context: Context) {
     fun delete(book: Book) = book.dir.deleteRecursively()
 
     /** Copy scanned or imported images into the book, after the existing pages. */
-    fun addPages(book: Book, uris: List<Uri>) {
+    /** [raw]: camera photos (not from the document scanner) that the server should still crop and straighten. */
+    fun addPages(book: Book, uris: List<Uri>, raw: Boolean = false) {
         book.pagesDir.mkdirs()
+        if (raw) File(book.dir, "raw_photos").writeText("1")
         var n = (book.pages().lastOrNull()?.nameWithoutExtension?.toIntOrNull() ?: 0)
         for (uri in uris) {
             n += 1

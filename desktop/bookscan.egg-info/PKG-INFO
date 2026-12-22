@@ -1,0 +1,17 @@
+Metadata-Version: 2.4
+Name: bookscan
+Version: 0.2.0
+Summary: Turn photos of book pages into a searchable PDF and an editable digital book (Markdown, HTML, EPUB).
+Requires-Python: >=3.10
+Requires-Dist: opencv-python-headless>=4.8
+Requires-Dist: numpy
+Requires-Dist: pillow
+Requires-Dist: pymupdf>=1.24
+Requires-Dist: flask>=3
+Requires-Dist: markdown
+Requires-Dist: qrcode
+Requires-Dist: anthropic>=2.20
+Provides-Extra: docling
+Requires-Dist: docling>=2; extra == "docling"
+Provides-Extra: heic
+Requires-Dist: pillow-heif; extra == "heic"

@@ -20,6 +20,9 @@ services:
       BOOKSCAN_TOKEN: ""
       BOOKSCAN_ENGINE: "basic"    # basic (recommended) | docling
       ANTHROPIC_API_KEY: ""       # optional: lets Claude read the words (more accurate, small cost per page)
+      # optional: lets Claude read the words with YOUR Claude plan (Pro/Max/Ultra), no API key.
+      # On your computer run `claude setup-token`, sign in, and paste the token it prints here.
+      CLAUDE_CODE_OAUTH_TOKEN: ""
     volumes:
       - ./data:/data              # jobs, results and Docling's models live here
     deploy:

@@ -33,6 +33,7 @@ from flask import Response, Flask, abort, jsonify, request, send_file
 from . import __version__
 from .pipeline import choose_engine
 from .pipeline import Job, run
+from .preprocess import PrepOptions
 
 CONFIG = Path.home() / ".bookscan" / "server.json"
 WORK = Path.home() / "bookscan_projects" / "server"
@@ -124,9 +125,26 @@ def favicon():
 @app.get("/api/ping")
 def ping():
     engine = choose_engine(os.environ.get("BOOKSCAN_ENGINE", "auto"))
+    from .claude_reader import find_claude_code
     # "claude": this server can let Claude read the words (it has an API key)
+    # "claude_code": Claude Code is installed here (reads with the owner's Claude plan once signed in)
     return jsonify(app="bookscan", version=__version__, engine=engine,
-                   claude=bool(os.environ.get("ANTHROPIC_API_KEY")))
+                   claude=bool(os.environ.get("ANTHROPIC_API_KEY")), claude_code=bool(find_claude_code()))
+
+
+@app.get("/api/check-claude")
+def check_claude():
+    """Tries the chosen Claude reader on this server: {"ok": bool, "message": str}."""
+    from .claude_reader import check_claude_code, check_key
+    if request.args.get("reader") == "claude-code":
+        err = check_claude_code()
+        if err and "not signed in" in err:
+            err = ("Claude Code on the server is not signed in. On your computer run `claude setup-token`, "
+                   "put the token in CLAUDE_CODE_OAUTH_TOKEN in docker-compose.yml and restart the container.")
+        return jsonify(ok=err is None, message=err or "Claude Code on the server is signed in and ready.")
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    err = check_key(key) if key else "The server has no ANTHROPIC_API_KEY (set it in docker-compose.yml)."
+    return jsonify(ok=err is None, message=err or "The server's API key works.")
 
 
 @app.post("/api/jobs")
@@ -134,13 +152,16 @@ def create_job():
     data = request.get_json(silent=True) or {}
     title = re.sub(r"[^\w\- ]", "", str(data.get("title", "Book"))).strip() or "Book"
     lang = str(data.get("lang", "eng"))
-    reader = "claude" if data.get("reader") == "claude" else "ocr"
+    reader = data.get("reader") if data.get("reader") in ("claude", "claude-code") else "ocr"
+    # false: the pages are already cropped and straightened (the phone's document scanner),
+    # so the server uses them as they are instead of cropping them a second time.
+    crop = data.get("crop", True) is not False
     if not re.fullmatch(r"[a-z_]{3,8}(\+[a-z_]{3,8})*", lang):
         abort(400)
     job_id = uuid.uuid4().hex[:12]
     base = WORK / job_id
     (base / "photos").mkdir(parents=True)
-    JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "reader": reader, "base": base, "state": "uploading",
+    JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "reader": reader, "crop": crop, "base": base, "state": "uploading",
                     "log": [], "page": 0, "total": 0, "stage": 0, "results": {}, "error": None}
     return jsonify(id=job_id), 201
 
@@ -243,6 +264,8 @@ def worker():
                                      title=job["title"], languages=job["lang"],
                                      engine=os.environ.get("BOOKSCAN_ENGINE", "auto"),
                                      reader=job.get("reader", "ocr"),
+                                     prep=PrepOptions() if job.get("crop", True)
+                                     else PrepOptions(crop=False, split="no", dewarp=False),
                                      api_key=os.environ.get("ANTHROPIC_API_KEY") or None), log=log)
             job["state"] = "done"
         except Exception as e:  # report to the phone

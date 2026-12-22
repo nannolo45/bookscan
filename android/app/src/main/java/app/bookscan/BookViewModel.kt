@@ -59,6 +59,12 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
         saveSettings(s); return true
     }
 
+    suspend fun checkServerClaude(s: Settings): String = try {
+        ServerClient(s.serverUrl, s.token, s.reader).checkClaude()
+    } catch (e: Exception) {
+        "Could not reach the server: ${e.message}"
+    }
+
     suspend fun testServer(s: Settings): String = try {
         val info = ServerClient(s.serverUrl, s.token).ping()
         "Connected · server ${info.version} · ${if (info.engine == "docling") "best layout engine (tables rebuilt)" else "basic engine"}"
@@ -78,8 +84,8 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
         store.save(book.copy(title = title.ifBlank { book.title }, language = language)); refresh()
     }
 
-    fun addPages(book: Book, uris: List<Uri>) = viewModelScope.launch {
-        withContext(Dispatchers.IO) { store.addPages(book, uris) }
+    fun addPages(book: Book, uris: List<Uri>, raw: Boolean = false) = viewModelScope.launch {
+        withContext(Dispatchers.IO) { store.addPages(book, uris, raw) }
         refresh()
     }
 

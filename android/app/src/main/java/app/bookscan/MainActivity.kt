@@ -199,11 +199,11 @@ fun LibraryScreen(vm: BookViewModel) {
     var askTitle by remember { mutableStateOf<String?>(null) } // "scan" or "import"
     // Saved so the new book survives the activity being recreated while the scanner is open.
     var pendingId by rememberSaveable { mutableStateOf<String?>(null) }
-    val onPages: (List<android.net.Uri>) -> Unit = { uris ->
-        pendingId?.let { vm.book(it) }?.let { b -> vm.addPages(b, uris); vm.go(Screen.Pages(b.id)) }
+    val onPages: (List<android.net.Uri>, Boolean) -> Unit = { uris, raw ->
+        pendingId?.let { vm.book(it) }?.let { b -> vm.addPages(b, uris, raw); vm.go(Screen.Pages(b.id)) }
     }
-    val scan = rememberScanner(onPages)
-    val pick = rememberPhotoPicker(onPages)
+    val scan = rememberScanner { onPages(it, false) }
+    val pick = rememberPhotoPicker { onPages(it, true) }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -290,7 +290,7 @@ fun PagesScreen(vm: BookViewModel, initial: Book) {
     var rename by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val scan = rememberScanner { vm.addPages(book, it) }
-    val pick = rememberPhotoPicker { vm.addPages(book, it) }
+    val pick = rememberPhotoPicker { vm.addPages(book, it, raw = true) }
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         TopAppBar(
@@ -641,12 +641,31 @@ fun SettingsScreen(vm: BookViewModel) {
                     color = Muted, fontSize = 13.sp)
                 SectionLabel("Reading the words")
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardBg).border(1.dp, Line, RoundedCornerShape(14.dp))) {
-                    ChoiceRow("Free OCR", "No cost. Expect some misread words on photos.", saved.reader != "claude") {
+                    ChoiceRow("Free OCR", "No cost. Expect some misread words on photos.", saved.reader == "ocr") {
                         vm.saveSettings(saved.copy(reader = "ocr"))
                     }
                     HorizontalDivider(color = Line)
-                    ChoiceRow("Claude", "Much more accurate. Uses the server's Anthropic API key (ANTHROPIC_API_KEY) and costs a little per page.", saved.reader == "claude") {
+                    ChoiceRow("My Claude plan", "Claude reads each page with your Pro, Max or Ultra plan, no API key. " +
+                        "Runs Claude Code on the server: put your token from `claude setup-token` in CLAUDE_CODE_OAUTH_TOKEN.",
+                        saved.reader == "claude-code") {
+                        vm.saveSettings(saved.copy(reader = "claude-code"))
+                    }
+                    HorizontalDivider(color = Line)
+                    ChoiceRow("Claude with an API key", "Same reading, billed per page to the server's ANTHROPIC_API_KEY.", saved.reader == "claude") {
                         vm.saveSettings(saved.copy(reader = "claude"))
+                    }
+                }
+                if (saved.reader != "ocr") {
+                    var claudeMsg by remember(saved.reader) { mutableStateOf<String?>(null) }
+                    var checking by remember { mutableStateOf(false) }
+                    OutlinedButton({
+                        checking = true; claudeMsg = null
+                        scope.launch { claudeMsg = vm.checkServerClaude(saved); checking = false }
+                    }, Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(14.dp), enabled = !checking) {
+                        Text(if (checking) "Checking… (up to a minute)" else "Check Claude on the server", color = Ink)
+                    }
+                    claudeMsg?.let {
+                        Text(it, fontSize = 14.sp, color = if (it.startsWith("✓")) LocalPalette.current.success else Accent)
                     }
                 }
             }

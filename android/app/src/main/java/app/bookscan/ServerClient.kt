@@ -23,6 +23,12 @@ class ServerClient(private val baseUrl: String, private val token: String, priva
         Info(j.optString("version"), j.optString("engine"))
     }
 
+    /** Asks the server to try the chosen Claude reader. Returns a message to show. */
+    suspend fun checkClaude(): String = withContext(Dispatchers.IO) {
+        val j = JSONObject(request("GET", "/api/check-claude?reader=$reader").decodeToString())
+        (if (j.optBoolean("ok")) "✓ " else "✗ ") + j.optString("message")
+    }
+
     suspend fun digitize(book: Book, onProgress: (Progress) -> Unit) = withContext(Dispatchers.IO) {
         val pages = book.pages()
         require(pages.isNotEmpty()) { "This book has no pages yet." }
@@ -36,7 +42,8 @@ class ServerClient(private val baseUrl: String, private val token: String, priva
             if (state !in setOf("queued", "processing", "done")) jobId = null
         }
         if (jobId == null) {
-            val body = JSONObject().put("title", book.title).put("lang", tesseractLang(book.language)).put("reader", reader).toString()
+            val body = JSONObject().put("title", book.title).put("lang", tesseractLang(book.language)).put("reader", reader)
+                .put("crop", book.hasRawPhotos()).toString()
             jobId = JSONObject(request("POST", "/api/jobs", body.toByteArray(), "application/json").decodeToString())
                 .getString("id")
             pages.forEachIndexed { i, f ->

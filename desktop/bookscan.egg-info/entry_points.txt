@@ -1,0 +1,4 @@
+[console_scripts]
+bookscan = bookscan.cli:main
+bookscan-server = bookscan.server:main
+bookscan-ui = bookscan.desktop:main
