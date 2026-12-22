@@ -59,13 +59,15 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
         saveSettings(s); return true
     }
 
-    suspend fun checkServerClaude(s: Settings): String = try {
+    private val notPaired = "Pair with your server first: tap \"Scan pairing code\" above, or type the server address and token."
+
+    suspend fun checkServerClaude(s: Settings): String = if (s.serverUrl.isBlank() || s.token.isBlank()) "✗ $notPaired" else try {
         ServerClient(s.serverUrl, s.token, s.reader).checkClaude()
     } catch (e: Exception) {
         "Could not reach the server: ${e.message}"
     }
 
-    suspend fun testServer(s: Settings): String = try {
+    suspend fun testServer(s: Settings): String = if (s.serverUrl.isBlank() || s.token.isBlank()) notPaired else try {
         val info = ServerClient(s.serverUrl, s.token).ping()
         "Connected · server ${info.version} · ${if (info.engine == "docling") "best layout engine (tables rebuilt)" else "basic engine"}"
     } catch (e: Exception) {
@@ -101,6 +103,9 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
 
     fun digitize(book: Book) {
         if (job?.isActive == true) return
+        if (_settings.value.processing == "server" && !_settings.value.useServer) {
+            _error.value = "$notPaired (Settings › Where to process books)"; return
+        }
         _progress.value = Progress(0, 0, book.pages().size, "Starting")
         _screen.value = Screen.Digitizing(book.id)
         job = viewModelScope.launch {
