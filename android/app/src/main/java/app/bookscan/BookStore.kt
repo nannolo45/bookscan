@@ -70,6 +70,24 @@ class BookStore(private val context: Context) {
         File(book.outDir, ".done").delete() // pages changed: needs digitizing again
     }
 
+    /** Rescan: page [index] is replaced by the new image(s), which take its place in the book. */
+    fun replacePage(book: Book, index: Int, uris: List<Uri>) {
+        val pages = book.pages().toMutableList()
+        if (index !in pages.indices || uris.isEmpty()) return
+        val fresh = uris.mapIndexedNotNull { k, uri ->
+            val f = File(book.pagesDir, "new_$k.part")
+            context.contentResolver.openInputStream(uri)?.use { input -> f.outputStream().use { input.copyTo(it) } }
+            uprightJpeg(f)
+            f.takeIf { it.exists() }
+        }
+        if (fresh.isEmpty()) return
+        pages.removeAt(index).delete()
+        pages.addAll(index, fresh)
+        val tmp = pages.mapIndexed { i, f -> File(book.pagesDir, "tmp_$i").also { f.renameTo(it) } }
+        tmp.forEachIndexed { i, f -> f.renameTo(File(book.pagesDir, "%04d.jpg".format(i + 1))) }
+        File(book.outDir, ".done").delete()
+    }
+
     fun deletePage(book: Book, page: File) {
         page.delete()
         renumber(book)

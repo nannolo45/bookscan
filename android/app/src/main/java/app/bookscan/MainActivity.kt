@@ -291,6 +291,9 @@ fun PagesScreen(vm: BookViewModel, initial: Book) {
     var menu by remember { mutableStateOf(false) }
     val scan = rememberScanner { vm.addPages(book, it) }
     val pick = rememberPhotoPicker { vm.addPages(book, it, raw = true) }
+    // Saved so it survives the activity being recreated while the scanner is open.
+    var rescanIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    val rescan = rememberScanner { uris -> rescanIndex?.let { vm.replacePage(book, it, uris) }; rescanIndex = null }
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         TopAppBar(
@@ -307,7 +310,7 @@ fun PagesScreen(vm: BookViewModel, initial: Book) {
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Paper),
         )
-        Text("${pages.size} pages · tap a page to move or remove it", color = Muted, fontSize = 14.sp,
+        Text("${pages.size} pages · tap a page to rescan, move or remove it", color = Muted, fontSize = 14.sp,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         LazyVerticalGrid(GridCells.Fixed(4), Modifier.weight(1f).padding(horizontal = 20.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -343,7 +346,12 @@ fun PagesScreen(vm: BookViewModel, initial: Book) {
                     if (i < pages.size - 1) TextButton({ vm.movePage(book, i, i + 1); selected = i + 1 }) { Text("Move later") }
                 }
             },
-            dismissButton = { TextButton({ vm.deletePage(book, i); selected = null }) { Text("Remove", color = Accent) } },
+            dismissButton = {
+                Row {
+                    TextButton({ vm.deletePage(book, i); selected = null }) { Text("Remove", color = Accent) }
+                    TextButton({ rescanIndex = i; selected = null; rescan() }) { Text("Rescan") }
+                }
+            },
         )
     }
     if (rename) TitleDialog("Rename book", book.title) { t -> rename = false; if (t != null) vm.rename(book, t, book.language) }

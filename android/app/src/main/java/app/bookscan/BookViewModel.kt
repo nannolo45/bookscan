@@ -91,6 +91,11 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
+    fun replacePage(book: Book, index: Int, uris: List<Uri>) = viewModelScope.launch {
+        withContext(Dispatchers.IO) { store.replacePage(book, index, uris) }
+        refresh()
+    }
+
     fun deletePage(book: Book, index: Int) {
         book.pages().getOrNull(index)?.let { store.deletePage(book, it) }; refresh()
     }
