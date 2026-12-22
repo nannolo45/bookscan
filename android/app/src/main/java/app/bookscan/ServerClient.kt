@@ -54,8 +54,20 @@ class ServerClient(private val baseUrl: String, private val token: String, priva
             jobFile.writeText(jobId)
         }
 
+        var offlineSince = 0L
         while (true) {
-            val s = retry { status(jobId!!) }
+            // Ride out a server restart (container update, NAS reboot): it carries on with the job.
+            val s = try { status(jobId!!).also { offlineSince = 0L } } catch (e: IOException) {
+                if (e.message?.contains("token") == true) throw e
+                if (e.message?.contains("answered 404") == true) {
+                    jobFile.delete(); throw IOException("The server no longer has this job. Tap Digitize to send the book again.")
+                }
+                val now = System.currentTimeMillis()
+                if (offlineSince == 0L) offlineSince = now
+                if (now - offlineSince > 20 * 60_000L) throw IOException("The server has not answered for 20 minutes: ${e.message}")
+                onProgress(Progress(1, 0, pages.size, "Server not answering (restarting?), still waiting…"))
+                delay(10_000); continue
+            }
             when (s.optString("state")) {
                 "done" -> break
                 "error" -> { jobFile.delete(); throw IOException(s.optString("error", "the server could not process the book")) }

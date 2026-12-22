@@ -12,6 +12,7 @@ Every request needs the server's secret token, which the QR code carries.
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import os
 import io
 import json
@@ -95,6 +96,16 @@ def check_token():
     auth = request.headers.get("Authorization", "")
     if not secrets.compare_digest(auth, f"Bearer {TOKEN}"):
         abort(401)
+
+
+def memory_note() -> str:
+    """This process's memory and what the machine has left, from /proc (Linux only)."""
+    try:
+        rss = next(int(l.split()[1]) for l in open("/proc/self/status") if l.startswith("VmRSS")) // 1024
+        avail = next(int(l.split()[1]) for l in open("/proc/meminfo") if l.startswith("MemAvailable")) // 1024
+        return f"server {rss} MB, free {avail} MB"
+    except Exception:
+        return "memory unknown"
 
 
 def save_job(job: dict) -> None:
@@ -304,6 +315,10 @@ def worker():
 
         def log(msg: str):
             job["log"].append(msg)
+            # Also in the container's log, with memory use, so a crash shows where it happened.
+            if not re.search(r"(?:photo|page) \d+/\d+", msg) or re.search(r" (\d+)/\1\b", msg) \
+                    or re.search(r"page (\d*0)/", msg) or "Claude" in msg or "failed" in msg:
+                print(f"[{job['id']}] {msg.strip()}  ({memory_note()})", flush=True)
             if m := re.match(r"(\d)/4", msg):
                 job["stage"] = int(m.group(1))
             if m := re.search(r"(?:photo|page) (\d+)/(\d+)", msg):
@@ -344,6 +359,7 @@ def main(argv=None) -> None:
     if os.environ.get("BOOKSCAN_DATA"):
         WORK = Path(os.environ["BOOKSCAN_DATA"]) / "jobs"
     WORK.mkdir(parents=True, exist_ok=True)
+    faulthandler.enable()  # a crash inside native code prints where it happened
     load_jobs()
     threading.Thread(target=worker, daemon=True).start()
     engine = choose_engine(os.environ.get("BOOKSCAN_ENGINE", "auto"))

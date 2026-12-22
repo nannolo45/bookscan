@@ -12,7 +12,13 @@ column into pieces or mix two columns):
 """
 from __future__ import annotations
 
+import multiprocessing
+import os
 import re
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeout
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -283,13 +289,78 @@ def page_spec(img: np.ndarray, rows: list[dict], body_h: float, page_no: int) ->
     return {"page": page_no, "blocks": out}
 
 
-def book_spec(pages: list[Path], ocr_rows: list[list[dict]], log=print) -> dict:
+def _spec_from_file(path: str, rows: list[dict], body_h: float, page_no: int) -> dict:
+    img = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return {"page": page_no, "blocks": []}
+    return page_spec(img, rows, body_h, page_no)
+
+
+def _isolate() -> bool:
+    """On the Linux server each page is laid out in a helper process, so one page that crashes
+    the layout or eats all the memory costs only that page, not the whole server."""
+    return sys.platform.startswith("linux") and bool(os.environ.get("BOOKSCAN_DATA")) \
+        and os.environ.get("BOOKSCAN_ISOLATE", "1") != "0"
+
+
+class _Isolated:
+    def __init__(self):
+        self.ex = None
+
+    def run(self, path: Path, rows, body_h: float, page_no: int, log=print, timeout: int = 180) -> dict:
+        if not _isolate():
+            return _spec_from_file(str(path), rows, body_h, page_no)
+        if self.ex is None:
+            self.ex = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("fork"))
+        try:
+            return self.ex.submit(_spec_from_file, str(path), rows, body_h, page_no).result(timeout=timeout)
+        except (BrokenProcessPool, FuturesTimeout, MemoryError) as e:
+            log(f"  page {page_no}: layout failed ({type(e).__name__}); this page keeps plain text only")
+            self.close(kill=True)
+            return plain_page(rows, page_no)
+
+    def close(self, kill: bool = False):
+        if self.ex is not None:
+            if kill:
+                for p in list(getattr(self.ex, "_processes", {}).values()):
+                    p.kill()
+            self.ex.shutdown(wait=False, cancel_futures=True)
+            self.ex = None
+
+
+def plain_page(rows: list[dict], page_no: int) -> dict:
+    """Just the words, paragraph by paragraph: for a page whose layout could not be worked out."""
+    paras: dict[tuple, list[str]] = {}
+    for r in rows:
+        if r["level"] == 5 and r["text"].strip():
+            paras.setdefault((r["block_num"], r["par_num"]), []).append(r["text"].strip())
+    items = [{"type": "p", "text": " ".join(ws)} for ws in paras.values()]
+    blocks = [{"type": "text", "box": [80, 80, 920, 920], "items": items}] if items else []
+    return {"page": page_no, "blocks": blocks}
+
+
+def body_height(ocr_rows: list[list[dict]]) -> float:
     hs = [r["height"] for rows in ocr_rows for r in rows
           if r["level"] == 5 and r["conf"] > 60 and len(r["text"].strip()) > 3]
-    body_h = float(np.median(hs)) if hs else 30.0
+    return float(np.median(hs)) if hs else 30.0
+
+
+def safe_page_spec(path: Path, rows: list[dict], body_h: float, page_no: int, log=print) -> dict:
+    iso = _Isolated()
+    try:
+        return iso.run(path, rows, body_h, page_no, log)
+    finally:
+        iso.close()
+
+
+def book_spec(pages: list[Path], ocr_rows: list[list[dict]], log=print) -> dict:
+    body_h = body_height(ocr_rows)
     out = []
-    for i, (p, rows) in enumerate(zip(pages, ocr_rows), 1):
-        log(f"  laying out page {i}/{len(pages)}")
-        img = cv2.imdecode(np.fromfile(str(p), np.uint8), cv2.IMREAD_COLOR)
-        out.append(page_spec(img, rows, body_h, i))
+    iso = _Isolated()
+    try:
+        for i, (p, rows) in enumerate(zip(pages, ocr_rows), 1):
+            log(f"  laying out page {i}/{len(pages)}")
+            out.append(iso.run(p, rows, body_h, i, log))
+    finally:
+        iso.close()
     return {"version": 2, "source": "OCR", "pages": out}

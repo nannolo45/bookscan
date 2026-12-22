@@ -1,6 +1,8 @@
 """The whole job, start to finish: photos in, digitized book out."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -79,8 +81,23 @@ def run(job: Job, log=print) -> dict[str, Path]:
     log("2/4 Reading the text (OCR) and building the searchable PDF")
     rows: list[list[dict]] = [None] * len(pages)  # type: ignore[list-item]
 
+    ocr_cache = Path.home() / ".bookscan" / "ocr-cache"
+    ocr_cache.mkdir(parents=True, exist_ok=True)
+
     def ocr(i):
+        # Kept on disk, so a restarted job doesn't read every page again.
+        key = hashlib.sha256(pages[i].read_bytes() + job.languages.encode()).hexdigest()
+        cached = ocr_cache / f"{key}.json"
+        if cached.exists():
+            try:
+                rows[i] = json.loads(cached.read_text(encoding="utf-8"))
+                return i
+            except ValueError:
+                pass
         rows[i] = extract_basic.run_tesseract(pages[i], job.languages)
+        tmp = cached.with_suffix(".part")
+        tmp.write_text(json.dumps(rows[i]), encoding="utf-8")
+        tmp.replace(cached)
         return i
 
     with ThreadPoolExecutor(workers) as pool:
@@ -102,17 +119,21 @@ def run(job: Job, log=print) -> dict[str, Path]:
     if text_dir.exists():
         shutil.rmtree(text_dir)
     text_dir.mkdir(parents=True)
-    ocr_spec = ocr_layout.book_spec(pages, rows, log=log)
     if job.reader in ("claude", "claude-code"):
         from . import claude_reader
         log("  Claude is reading the pages")
-        spec = claude_reader.read_book(pages, job.reader, job.api_key, log=log,
-                                       fallback=lambda i: dict(ocr_spec["pages"][i], source="OCR"),
+        # The OCR layout is only needed for pages Claude can't read: made then, page by page.
+        body_h = ocr_layout.body_height(rows)
+
+        def fallback(i):
+            return dict(ocr_layout.safe_page_spec(pages[i], rows[i], body_h, i + 1, log), source="OCR")
+
+        spec = claude_reader.read_book(pages, job.reader, job.api_key, log=log, fallback=fallback,
                                        cache_dir=job.claude_cache or Path.home() / ".bookscan" / "claude-cache")
         for i, pg in enumerate(spec["pages"]):
             pg.setdefault("source", "Claude")
     else:
-        spec = ocr_spec
+        spec = ocr_layout.book_spec(pages, rows, log=log)
     if job.overrides:
         merge_pages(spec, job.overrides)
 
