@@ -457,57 +457,102 @@ def _iou(a, b) -> float:
     return inter / ua if ua > 0 else 0.0
 
 
-def render_pdf(spec: dict, base_dir: Path, out_pdf: Path, title: str, page=A4, theme=None) -> Path:
-    """Typeset the whole book. base_dir holds the figure crops named in the spec."""
+def _render_page(pg: dict, base_dir: str, page, theme: dict, body: float) -> bytes:
+    """One typeset page as a one-page PDF."""
     import pymupdf
-    theme = {**THEME, **(theme or spec.get("theme") or {})}
+    base_dir = Path(base_dir)
     archive = pymupdf.Archive(str(FONT_DIR))
     geo = Geo(*page)
-    body = float(spec.get("body_size") or book_size(spec, theme, page))
     fonts = _Fonts(theme)
-
-    # Pass 1: the flowing text of every page, drawn with Story onto pages of its own.
+    # Pass 1: the flowing text, drawn with Story onto a page of its own.
     buf = io.BytesIO()
     writer = pymupdf.DocumentWriter(buf)
-    for pg in spec["pages"]:
-        dev = writer.begin_page(pymupdf.Rect(0, 0, *page))
-        for ch in _chains(pg.get("blocks", [])):
-            if _is_display(ch):
-                continue
-            size = min(body, _fit_size(ch, geo, theme, archive, hi=body))
-            _place(ch, geo, size, theme, archive, device=dev)
-        writer.end_page()
+    dev = writer.begin_page(pymupdf.Rect(0, 0, *page))
+    for ch in _chains(pg.get("blocks", [])):
+        if _is_display(ch):
+            continue
+        size = min(body, _fit_size(ch, geo, theme, archive, hi=body))
+        _place(ch, geo, size, theme, archive, device=dev)
+    writer.end_page()
     writer.close()
     text_layer = pymupdf.open("pdf", buf.getvalue())
-
     # Pass 2: pictures, coloured boxes, rules, contents and index, then the text on top.
     doc = pymupdf.open()
-    for i, pg in enumerate(spec["pages"]):
-        p = doc.new_page(width=page[0], height=page[1])
-        for b in pg.get("blocks", []):
-            t = b.get("type")
-            if t == "text" and b.get("background"):
-                p.draw_rect(geo.rect(b["box"]), color=_color(b.get("border", b["background"])),
-                            fill=_color(b["background"]), width=0.8)
-            elif t == "figure" and b.get("src"):
-                r = p.rect if b.get("full") else geo.rect(b["box"])
-                p.insert_image(r, filename=str(base_dir / b["src"]), keep_proportion=not b.get("full"))
-            elif t == "rule":
-                _draw_rule(p, b, geo, theme)
-            elif t == "toc":
-                _draw_toc(p, fonts, b, geo, theme, body)
-            elif t == "index":
-                _draw_index(p, fonts, b, geo, theme, body)
-            elif t == "table":
-                _draw_table(p, b, geo, theme, body, archive)
-            elif t == "header":
-                _draw_header(p, fonts, b, geo, theme, body)
-            elif t == "pagenum":
-                _draw_pagenum(p, fonts, b, geo, theme, body)
-        for ch in _chains(pg.get("blocks", [])):
-            if _is_display(ch):
-                _draw_display(p, fonts, ch[0], geo, theme, body)
-        p.show_pdf_page(p.rect, text_layer, i)
+    p = doc.new_page(width=page[0], height=page[1])
+    for b in pg.get("blocks", []):
+        t = b.get("type")
+        if t == "text" and b.get("background"):
+            p.draw_rect(geo.rect(b["box"]), color=_color(b.get("border", b["background"])),
+                        fill=_color(b["background"]), width=0.8)
+        elif t == "figure" and b.get("src"):
+            r = p.rect if b.get("full") else geo.rect(b["box"])
+            p.insert_image(r, filename=str(base_dir / b["src"]), keep_proportion=not b.get("full"))
+        elif t == "rule":
+            _draw_rule(p, b, geo, theme)
+        elif t == "toc":
+            _draw_toc(p, fonts, b, geo, theme, body)
+        elif t == "index":
+            _draw_index(p, fonts, b, geo, theme, body)
+        elif t == "table":
+            _draw_table(p, b, geo, theme, body, archive)
+        elif t == "header":
+            _draw_header(p, fonts, b, geo, theme, body)
+        elif t == "pagenum":
+            _draw_pagenum(p, fonts, b, geo, theme, body)
+    for ch in _chains(pg.get("blocks", [])):
+        if _is_display(ch):
+            _draw_display(p, fonts, ch[0], geo, theme, body)
+    p.show_pdf_page(p.rect, text_layer, 0)
+    return doc.tobytes()
+
+
+def _plain_page(pg: dict, base_dir: str, page, body: float) -> bytes:
+    """A page that could not be typeset: its pictures and its words in plain boxes."""
+    import pymupdf
+    geo = Geo(*page)
+    doc = pymupdf.open()
+    p = doc.new_page(width=page[0], height=page[1])
+    for b in pg.get("blocks", []):
+        r = geo.rect(b["box"])
+        try:
+            if b.get("type") == "figure" and b.get("src"):
+                p.insert_image(r, filename=str(Path(base_dir) / b["src"]))
+            else:
+                text = b.get("text") or "\n".join(it.get("text", "") for it in b.get("items", []))
+                text = re.sub(r"<[^>]+>|[*_]", "", text)
+                if text.strip():
+                    for size in (body, body * 0.85, body * 0.7, body * 0.55):
+                        if p.insert_textbox(r, text, fontsize=size, fontname="tiro") >= 0:
+                            break
+        except Exception:
+            continue
+    return doc.tobytes()
+
+
+def render_pdf(spec: dict, base_dir: Path, out_pdf: Path, title: str, page=A4, theme=None, log=print) -> Path:
+    """Typeset the whole book. base_dir holds the figure crops named in the spec.
+    On the server each page is made in a helper process: a page that crashes the PDF library
+    is made again in a plain style instead of taking the server down."""
+    import pymupdf
+    from .isolate import Isolated
+    theme = {**THEME, **(theme or spec.get("theme") or {})}
+    iso = Isolated()
+    body = spec.get("body_size")
+    if not body:
+        ok, body = iso.run(book_size, spec, theme, page)
+        body = body if ok else 10.0
+    body = float(body)
+    doc = pymupdf.open()
+    try:
+        for i, pg in enumerate(spec["pages"], 1):
+            ok, data = iso.run(_render_page, pg, str(base_dir), page, theme, body)
+            if not ok:
+                log(f"  page {i}: could not be typeset ({data}); made in a plain style")
+                data = _plain_page(pg, str(base_dir), page, body)
+            with pymupdf.open("pdf", data) as one:
+                doc.insert_pdf(one)
+    finally:
+        iso.close()
     doc.set_metadata({"title": title, "producer": "Bookscan", "creator": "Bookscan"})
     try:
         doc.subset_fonts()

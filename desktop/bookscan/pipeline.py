@@ -158,7 +158,7 @@ def run(job: Job, log=print) -> dict[str, Path]:
         merge_pages(spec, job.overrides)
 
     log("4/4 Rebuilding the pages and writing PDF, HTML and EPUB")
-    results.update(build_outputs(spec, pages, out, job.title, job.languages, job.outputs))
+    results.update(build_outputs(spec, pages, out, job.title, job.languages, job.outputs, log=log))
     if job.engine == "docling" and choose_engine("docling") == "docling":
         # Optional: Docling's own Markdown (tables rebuilt as text) next to ours
         extract_docling.extract_book(searchable, out / "docling", job.languages, log=log)
@@ -175,7 +175,7 @@ def merge_pages(spec: dict, pages: dict) -> None:
 
 
 def build_outputs(spec: dict, pages: list[Path], out: Path, title: str, languages: str = "eng",
-                  outputs=("pdf", "md", "html", "epub")) -> dict[str, Path]:
+                  outputs=("pdf", "md", "html", "epub"), log=print) -> dict[str, Path]:
     """Typeset the book from its page spec: rebuilt PDF, Markdown master, HTML and EPUB."""
     from . import pagespec
     from .versions import VersionOptions, transform
@@ -189,7 +189,7 @@ def build_outputs(spec: dict, pages: list[Path], out: Path, title: str, language
     pagespec.crop_figures(spec, pages, images)
     pagespec.save(spec, text_dir / "pages.json")
     res: dict[str, Path] = {}
-    res["pdf"] = pagespec.render_pdf(spec, text_dir, out / f"{safe_name(title)}.pdf", title)
+    res["pdf"] = pagespec.render_pdf(spec, text_dir, out / f"{safe_name(title)}.pdf", title, log=log)
     md = text_dir / "book.md"
     md.write_text(pagespec.to_markdown(spec), encoding="utf-8")
     res["md"] = md
