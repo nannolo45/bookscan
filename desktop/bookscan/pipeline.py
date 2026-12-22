@@ -78,14 +78,14 @@ def run(job: Job, log=print) -> dict[str, Path]:
                 pages.append(p)
     log(f"  {len(pages)} pages ready")
 
-    log("2/4 Reading the text (OCR) and building the searchable PDF")
     rows: list[list[dict]] = [None] * len(pages)  # type: ignore[list-item]
-
     ocr_cache = Path.home() / ".bookscan" / "ocr-cache"
     ocr_cache.mkdir(parents=True, exist_ok=True)
 
     def ocr(i):
         # Kept on disk, so a restarted job doesn't read every page again.
+        if rows[i] is not None:
+            return i
         key = hashlib.sha256(pages[i].read_bytes() + job.languages.encode()).hexdigest()
         cached = ocr_cache / f"{key}.json"
         if cached.exists():
@@ -100,40 +100,56 @@ def run(job: Job, log=print) -> dict[str, Path]:
         tmp.replace(cached)
         return i
 
-    with ThreadPoolExecutor(workers) as pool:
-        for n, _ in enumerate(pool.map(ocr, range(len(pages))), 1):
-            log(f"  reading page {n}/{len(pages)}")
-    # The photos with hidden text, for when the page must look exactly like the scan.
-    searchable = out / f"{safe_name(job.title)} (scanned pages).pdf"
-    build_pdf(pages, rows, searchable, job.title)
-    results["scan"] = searchable
+    def ocr_all(step: str):
+        log(step)
+        with ThreadPoolExecutor(workers) as pool:
+            for n, _ in enumerate(pool.map(ocr, range(len(pages))), 1):
+                log(f"  reading page {n}/{len(pages)}")
 
-    if not ({"md", "html", "epub"} & set(job.outputs)):
-        results["pdf"] = searchable
-        log(f"Done in {time.time() - t0:.0f}s")
-        return results
+    def searchable_pdf() -> Path:
+        # The photos with hidden text, for when the page must look exactly like the scan.
+        path = out / f"{safe_name(job.title)} (scanned pages).pdf"
+        build_pdf(pages, rows, path, job.title)
+        results["scan"] = path
+        return path
 
-    log("3/4 Finding columns, headings, pictures and tables")
     from . import ocr_layout
     text_dir = out / "digital"
-    if text_dir.exists():
-        shutil.rmtree(text_dir)
-    text_dir.mkdir(parents=True)
-    if job.reader in ("claude", "claude-code"):
+    claude = job.reader in ("claude", "claude-code") and bool({"md", "html", "epub"} & set(job.outputs))
+    if claude:
+        # Claude first: its readings are saved page by page, so nothing it has read is ever lost.
+        # OCR comes after, only for the searchable scan PDF and for pages Claude couldn't read.
         from . import claude_reader
-        log("  Claude is reading the pages")
-        # The OCR layout is only needed for pages Claude can't read: made then, page by page.
-        body_h = ocr_layout.body_height(rows)
+        log("2/4 Claude is reading the pages")
+        failed: list[int] = []
 
         def fallback(i):
-            return dict(ocr_layout.safe_page_spec(pages[i], rows[i], body_h, i + 1, log), source="OCR")
+            failed.append(i)
+            return {"blocks": [], "source": "OCR"}
 
         spec = claude_reader.read_book(pages, job.reader, job.api_key, log=log, fallback=fallback,
                                        cache_dir=job.claude_cache or Path.home() / ".bookscan" / "claude-cache")
-        for i, pg in enumerate(spec["pages"]):
+        for pg in spec["pages"]:
             pg.setdefault("source", "Claude")
+        ocr_all("3/4 Reading the text (OCR) for the searchable scan PDF")
+        searchable = searchable_pdf()
+        if failed:
+            body_h = ocr_layout.body_height(rows)
+            for i in failed:
+                spec["pages"][i] = dict(ocr_layout.safe_page_spec(pages[i], rows[i], body_h, i + 1, log),
+                                        page=i + 1, source="OCR")
     else:
+        ocr_all("2/4 Reading the text (OCR) and building the searchable PDF")
+        searchable = searchable_pdf()
+        if not ({"md", "html", "epub"} & set(job.outputs)):
+            results["pdf"] = searchable
+            log(f"Done in {time.time() - t0:.0f}s")
+            return results
+        log("3/4 Finding columns, headings, pictures and tables")
         spec = ocr_layout.book_spec(pages, rows, log=log)
+    if text_dir.exists():
+        shutil.rmtree(text_dir)
+    text_dir.mkdir(parents=True)
     if job.overrides:
         merge_pages(spec, job.overrides)
 

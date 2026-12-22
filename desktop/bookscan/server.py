@@ -246,6 +246,8 @@ def status_message(job: dict) -> str:
     line = job["log"][-1].strip() if job["log"] else ""
     if job["state"] == "processing" and job.get("stage") and not re.match(r"\d/4", line):
         names = {1: "cleaning up photos", 2: "reading the text", 3: "page layout", 4: "building the book"}
+        if job.get("reader") in ("claude", "claude-code"):
+            names.update({2: "Claude reading", 3: "text for the scan PDF"})
         return f"Step {job['stage']} of 4 ({names.get(job['stage'], '')}): {line}"
     return re.sub(r"^(\d)/4 ", r"Step \1 of 4: ", line)
 
