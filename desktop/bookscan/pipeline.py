@@ -131,10 +131,14 @@ def run(job: Job, log=print) -> dict[str, Path]:
                                        cache_dir=job.claude_cache or Path.home() / ".bookscan" / "claude-cache")
         for pg in spec["pages"]:
             pg.setdefault("source", "Claude")
-        ocr_all("3/4 Reading the text (OCR) for the searchable scan PDF")
+        # No OCR of the whole book: Claude's reading is the text. Only pages Claude couldn't read get OCR.
+        log(f"3/4 {'Reading the text of ' + str(len(failed)) + ' pages Claude could not read' if failed else 'Saving the scanned pages'}")
+        for i in failed:
+            ocr(i)
+        rows = [r if r is not None else [] for r in rows]
         searchable = searchable_pdf()
         if failed:
-            body_h = ocr_layout.body_height(rows)
+            body_h = ocr_layout.body_height([rows[i] for i in failed])
             for i in failed:
                 spec["pages"][i] = dict(ocr_layout.safe_page_spec(pages[i], rows[i], body_h, i + 1, log),
                                         page=i + 1, source="OCR")
