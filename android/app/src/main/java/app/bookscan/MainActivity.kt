@@ -585,6 +585,7 @@ fun SettingsScreen(vm: BookViewModel) {
     val saved by vm.settings.collectAsStateWithLifecycle()
     var url by remember(saved) { mutableStateOf(saved.serverUrl) }
     var token by remember(saved) { mutableStateOf(saved.token) }
+    var away by remember(saved) { mutableStateOf(saved.awayUrl) }
     var testResult by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
 
@@ -632,9 +633,12 @@ fun SettingsScreen(vm: BookViewModel) {
                     placeholder = { Text("http://192.168.1.50:8765") }, singleLine = true)
                 OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("Token") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(away, { away = it }, Modifier.fillMaxWidth(), label = { Text("Away address (optional)") },
+                    placeholder = { Text("http://100.x.y.z:18765") }, singleLine = true,
+                    supportingText = { Text("Used when the home address can't be reached, e.g. your NAS's Tailscale address. Same port.") })
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton({
-                        val s = saved.copy(serverUrl = url, token = token)
+                        val s = saved.copy(serverUrl = url, token = token, awayUrl = away)
                         vm.saveSettings(s)
                         testing = true; testResult = null
                         scope.launch { testResult = vm.testServer(Settings.load(context)); testing = false }

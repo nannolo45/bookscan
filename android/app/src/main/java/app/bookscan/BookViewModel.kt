@@ -62,16 +62,25 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
     private val notPaired = "Pair with your server first: tap \"Scan pairing code\" above, or type the server address and token."
 
     suspend fun checkServerClaude(s: Settings): String = if (s.serverUrl.isBlank() || s.token.isBlank()) "✗ $notPaired" else try {
-        ServerClient(s.serverUrl, s.token, s.reader).checkClaude()
+        ServerClient(s.serverUrl, s.token, s.reader, s.awayUrl).checkClaude()
     } catch (e: Exception) {
         "Could not reach the server: ${e.message}"
     }
 
-    suspend fun testServer(s: Settings): String = if (s.serverUrl.isBlank() || s.token.isBlank()) notPaired else try {
-        val info = ServerClient(s.serverUrl, s.token).ping()
-        "Connected · server ${info.version} · ${if (info.engine == "docling") "best layout engine (tables rebuilt)" else "basic engine"}"
-    } catch (e: Exception) {
-        "Could not connect: ${e.message}"
+    suspend fun testServer(s: Settings): String {
+        if (s.serverUrl.isBlank() || s.token.isBlank()) return notPaired
+        suspend fun one(url: String): String = try {
+            val info = ServerClient(url, s.token).ping()
+            "Connected · server ${info.version}"
+        } catch (e: Exception) {
+            "Could not connect: ${e.message}"
+        }
+        val home = one(s.serverUrl)
+        if (s.awayUrl.isBlank()) return home
+        val away = one(s.awayUrl)
+        // "Connected" first when either works, so the message shows as a success
+        val ok = home.startsWith("Connected") || away.startsWith("Connected")
+        return (if (ok) "Connected · " else "") + "Home: $home\nAway: $away"
     }
 
     fun go(s: Screen) { _screen.value = s; refresh() }
@@ -116,7 +125,7 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             try {
                 val s = _settings.value
-                if (s.useServer) ServerClient(s.serverUrl, s.token, s.reader).digitize(book) { _progress.value = it }
+                if (s.useServer) ServerClient(s.serverUrl, s.token, s.reader, s.awayUrl).digitize(book) { _progress.value = it }
                 else Digitizer(book).digitize { _progress.value = it }
                 book.markDigitized()
                 _screen.value = Screen.Result(book.id)

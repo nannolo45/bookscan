@@ -15,6 +15,8 @@ services:
       BOOKSCAN_PORT: "8790"       # if this is taken too, pick another and change BOOKSCAN_URL to match
       # The address your phone uses to reach the NAS. Put your NAS's IP here.
       BOOKSCAN_URL: "http://192.168.1.50:8790"
+      # Optional second address for when you're away, e.g. the NAS's Tailscale address (same port).
+      BOOKSCAN_URL2: ""
       # Leave empty and the server makes a safe token, keeps it in ./data and prints it in the log.
       # If you set your own, use only letters and numbers.
       BOOKSCAN_TOKEN: ""

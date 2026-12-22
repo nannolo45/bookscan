@@ -296,7 +296,9 @@ def delete_job(job_id):
 
 
 def pairing_link() -> str:
-    return f"bookscan://pair?url={quote(PUBLIC_URL, safe='')}&token={quote(TOKEN, safe='')}"
+    link = f"bookscan://pair?url={quote(PUBLIC_URL, safe='')}&token={quote(TOKEN, safe='')}"
+    away = os.environ.get("BOOKSCAN_URL2", "").strip().rstrip("/")  # e.g. the Tailscale address
+    return link + (f"&url2={quote(away, safe='')}" if away else "")
 
 
 @app.get("/pair")
@@ -311,7 +313,7 @@ def pair_page():
     return PAGE.format(body=f"""<h1>Pair your phone</h1>
 <p>In the Bookscan app open <b>Settings → Process on my server → Scan pairing code</b> and point the phone at this code.</p>
 {qr}
-<p>Or type it in by hand:<br>Server address: <code>{PUBLIC_URL}</code><br>Token: <code>{TOKEN}</code></p>
+<p>Or type it in by hand:<br>Server address: <code>{PUBLIC_URL}</code><br>{"Away address: <code>" + os.environ["BOOKSCAN_URL2"].strip() + "</code><br>" if os.environ.get("BOOKSCAN_URL2", "").strip() else ""}Token: <code>{TOKEN}</code></p>
 <p>The phone must reach this computer: same Wi-Fi, or a VPN such as Tailscale when you are away.</p>""")
 
 

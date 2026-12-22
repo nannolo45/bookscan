@@ -14,7 +14,24 @@ import java.util.zip.ZipInputStream
  * Talks to bookscan-server (desktop or NAS): uploads the pages, waits while the
  * server digitizes them, then downloads the PDF, EPUB and text+images.
  */
-class ServerClient(private val baseUrl: String, private val token: String, private val reader: String = "ocr") {
+class ServerClient(baseUrl: String, private val token: String, private val reader: String = "ocr", awayUrl: String = "") {
+
+    /** Home address first, then the away one (e.g. Tailscale); whichever answered last is tried first. */
+    private val urls = listOf(baseUrl, awayUrl).map { it.trim().trimEnd('/') }.filter { it.isNotEmpty() }.distinct()
+
+    companion object { @Volatile private var lastGood: String? = null }
+
+    /** Runs [block] against each address until one can be reached (HTTP errors are not retried). */
+    private fun <T> anyAddress(block: (String) -> T): T {
+        val order = urls.sortedBy { if (it == lastGood) 0 else 1 }
+        var last: IOException? = null
+        for (u in order) {
+            try { return block(u).also { lastGood = u } } catch (e: Unreachable) { last = e.cause as? IOException ?: e }
+        }
+        throw last ?: IOException("No server address set")
+    }
+
+    private class Unreachable(cause: IOException) : IOException(cause.message, cause)
 
     data class Info(val version: String, val engine: String)
 
@@ -101,35 +118,39 @@ class ServerClient(private val baseUrl: String, private val token: String, priva
         "it" -> "ita+eng"; "fr" -> "fra"; "de" -> "deu"; "es" -> "spa"; else -> "eng"
     }
 
-    private fun open(method: String, path: String): HttpURLConnection =
-        (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
+    private fun open(base: String, method: String, path: String): HttpURLConnection =
+        (URL(base + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 10_000
             readTimeout = 120_000
             setRequestProperty("Authorization", "Bearer $token")
         }
 
-    private fun request(method: String, path: String, body: ByteArray? = null, type: String? = null): ByteArray {
-        val c = open(method, path)
+    private fun request(method: String, path: String, body: ByteArray? = null, type: String? = null): ByteArray = anyAddress { base ->
+        val c = open(base, method, path)
         try {
             if (body != null) {
                 c.doOutput = true
                 c.setFixedLengthStreamingMode(body.size)
                 type?.let { c.setRequestProperty("Content-Type", it) }
-                c.outputStream.use { it.write(body) }
             }
+            try {
+                c.connect()  // can't reach this address at all: try the other one
+            } catch (e: IOException) { throw Unreachable(e) }
+            if (body != null) c.outputStream.use { it.write(body) }
             val code = c.responseCode
             if (code == 401) throw IOException("The server refused the token. Pair the app again.")
             if (code !in 200..299) throw IOException("Server answered $code for $path")
-            return c.inputStream.use { it.readBytes() }
+            c.inputStream.use { it.readBytes() }
         } finally {
             c.disconnect()
         }
     }
 
-    private fun download(path: String, target: File) {
-        val c = open("GET", path)
+    private fun download(path: String, target: File) = anyAddress { base ->
+        val c = open(base, "GET", path)
         try {
+            try { c.connect() } catch (e: IOException) { throw Unreachable(e) }
             if (c.responseCode !in 200..299) throw IOException("Server answered ${c.responseCode}")
             c.inputStream.use { input -> target.outputStream().use { input.copyTo(it) } }
         } finally {
