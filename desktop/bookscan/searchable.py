@@ -9,6 +9,17 @@ import pymupdf
 from PIL import Image
 
 
+def _small_jpeg(path: Path, max_side: int = 1800, quality: int = 75) -> bytes:
+    """The page photo at about 150-200 dpi: the full camera photos made 1 GB books."""
+    import io
+    with Image.open(path) as im:
+        im = im.convert("RGB") if im.mode not in ("RGB", "L") else im
+        im.thumbnail((max_side, max_side), Image.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=quality, optimize=True, progressive=True)
+        return buf.getvalue()
+
+
 def build_pdf(pages: list[Path], ocr_rows: list[list[dict]], out_pdf: Path, title: str = "") -> None:
     doc = pymupdf.open()
     for img_path, rows in zip(pages, ocr_rows):
@@ -17,7 +28,7 @@ def build_pdf(pages: list[Path], ocr_rows: list[list[dict]], out_pdf: Path, titl
             dpi = im.info.get("dpi", (200, 200))[0] or 200
         scale = 72.0 / float(dpi)
         page = doc.new_page(width=w_px * scale, height=h_px * scale)
-        page.insert_image(page.rect, filename=str(img_path))
+        page.insert_image(page.rect, stream=_small_jpeg(img_path))
         for r in rows:
             text = r["text"].strip()
             if r["level"] != 5 or not text or r["conf"] < 0:

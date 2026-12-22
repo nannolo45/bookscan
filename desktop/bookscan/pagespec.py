@@ -445,7 +445,12 @@ def crop_figures(spec: dict, page_images: list[Path], out_dir: Path, snap=True) 
             if not b.get("full"):
                 crop = _paper_white(crop)
             name = f"page{n:03d}_{k}.jpg"
-            cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tofile(str(out_dir / name))
+            # about 200 dpi at full page width is plenty for print and keeps the book small
+            ch, cw = crop.shape[:2]
+            scale = min(1.0, 1600 / max(ch, cw, 1))
+            if scale < 1:
+                crop = cv2.resize(crop, (int(cw * scale), int(ch * scale)), interpolation=cv2.INTER_AREA)
+            cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 82, cv2.IMWRITE_JPEG_PROGRESSIVE, 1])[1].tofile(str(out_dir / name))
             b["src"] = f"{out_dir.name}/{name}"
 
 
@@ -503,7 +508,11 @@ def _render_page(pg: dict, base_dir: str, page, theme: dict, body: float) -> byt
         if _is_display(ch):
             _draw_display(p, fonts, ch[0], geo, theme, body)
     p.show_pdf_page(p.rect, text_layer, 0)
-    return doc.tobytes()
+    try:
+        doc.subset_fonts()  # only the letters this page uses, not whole fonts on every page
+    except Exception:
+        pass
+    return doc.tobytes(garbage=3, deflate=True)
 
 
 def _plain_page(pg: dict, base_dir: str, page, body: float) -> bytes:
