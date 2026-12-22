@@ -103,7 +103,17 @@ def memory_note() -> str:
     try:
         rss = next(int(l.split()[1]) for l in open("/proc/self/status") if l.startswith("VmRSS")) // 1024
         avail = next(int(l.split()[1]) for l in open("/proc/meminfo") if l.startswith("MemAvailable")) // 1024
-        return f"server {rss} MB, free {avail} MB"
+        note = f"server {rss} MB, free {avail} MB"
+        # The container's own cap (cgroup v2, then v1), which can be far below the machine's memory.
+        for cur, cap in (("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.max"),
+                         ("/sys/fs/cgroup/memory/memory.usage_in_bytes", "/sys/fs/cgroup/memory/memory.limit_in_bytes")):
+            if os.path.exists(cur):
+                used = int(open(cur).read()) // 2**20
+                limit = open(cap).read().strip()
+                limit = "no limit" if limit == "max" or int(limit) > 2**50 else f"limit {int(limit) // 2**20} MB"
+                note += f", container {used} MB ({limit})"
+                break
+        return note
     except Exception:
         return "memory unknown"
 
