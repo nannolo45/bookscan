@@ -15,6 +15,7 @@ Three ways to have Claude read the pages, none of them needed for the free OCR:
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -284,18 +285,44 @@ def check_claude_code() -> str | None:
 # ------------------------------------------------------------------ the whole book
 
 def read_book(pages: list[Path], mode: str, api_key: str | None = None, log=print,
-              fallback=None, workers: int | None = None) -> dict:
-    """Read every page; a page Claude can't read falls back to fallback(i) (the OCR spec)."""
+              fallback=None, workers: int | None = None, cache_dir: Path | None = None) -> dict:
+    """Read every page; a page Claude can't read falls back to fallback(i) (the OCR spec).
+
+    Each reading is saved in cache_dir as soon as it arrives (keyed by the page image), so an
+    interrupted run, or the same pages digitized again, never asks Claude twice for a page."""
     client = _client(api_key) if mode == "claude" else None
     result: list[dict | None] = [None] * len(pages)
     done = [0]
+    keys = [hashlib.sha256(p.read_bytes()).hexdigest() for p in pages]
+    if cache_dir:
+        cache_dir = Path(cache_dir)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        missing = [i for i in range(len(pages)) if not (cache_dir / f"{keys[i]}.json").exists()]
+        if missing and mode == "claude-code":
+            n = recover_from_transcripts([pages[i] for i in missing], [keys[i] for i in missing], cache_dir, log)
+            if n:
+                log(f"  recovered {n} pages Claude had already read")
 
     def one(i):
-        try:
-            pg = read_page_api(client, pages[i]) if mode == "claude" else read_page_cc(pages[i])
-        except Exception as e:
-            log(f"  page {i + 1}: Claude could not read it ({str(e)[:160]}); using the OCR reading")
-            pg = fallback(i) if fallback else {"blocks": []}
+        cached = cache_dir / f"{keys[i]}.json" if cache_dir else None
+        if cached and cached.exists():
+            try:
+                pg = json.loads(cached.read_text(encoding="utf-8"))
+            except ValueError:
+                pg = None
+        else:
+            pg = None
+        if pg is None:
+            try:
+                pg = read_page_api(client, pages[i]) if mode == "claude" else read_page_cc(pages[i])
+                if cached:
+                    tmp = cached.with_suffix(".part")
+                    tmp.write_text(json.dumps(pg, ensure_ascii=False), encoding="utf-8")
+                    tmp.replace(cached)
+            except Exception as e:
+                log(f"  page {i + 1}: Claude could not read it ({str(e)[:160]}); using the OCR reading")
+                pg = fallback(i) if fallback else {"blocks": []}
+        pg = dict(pg)
         pg["page"] = i + 1
         result[i] = pg
         done[0] += 1
@@ -304,6 +331,92 @@ def read_book(pages: list[Path], mode: str, api_key: str | None = None, log=prin
     with ThreadPoolExecutor(workers or (4 if mode == "claude" else 2)) as pool:
         list(pool.map(one, range(len(pages))))
     return {"version": 2, "source": "Claude", "pages": result}
+
+
+def _fingerprint(img: np.ndarray | None) -> np.ndarray | None:
+    if img is None:
+        return None
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+    return cv2.resize(g, (48, 64), interpolation=cv2.INTER_AREA).astype(np.float32)
+
+
+def _walk(obj):
+    if isinstance(obj, dict):
+        yield obj
+        for v in obj.values():
+            yield from _walk(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _walk(v)
+
+
+def _transcript_reading(path: Path) -> tuple[bytes | None, dict | None]:
+    """The page image Claude looked at and the page spec it answered, from one session file."""
+    image, page, last_text = None, None, ""
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        for d in _walk(entry):
+            data = d.get("data") if d.get("type") == "base64" else d.get("base64")
+            if isinstance(data, str) and len(data) > 1000 and image is None:
+                try:
+                    image = base64.b64decode(data)
+                except ValueError:
+                    pass
+            if isinstance(d.get("blocks"), list):
+                page = d  # the structured answer (the last one wins)
+            if d.get("type") == "text" and isinstance(d.get("text"), str):
+                last_text = d["text"]
+            if isinstance(d.get("structured_output"), dict):
+                page = d["structured_output"]
+    if page is None and last_text:
+        try:
+            parsed = parse_json(last_text)
+            page = parsed if isinstance(parsed, dict) and isinstance(parsed.get("blocks"), list) else None
+        except Exception:
+            page = None
+    return image, page
+
+
+def recover_from_transcripts(pages: list[Path], keys: list[str], cache_dir: Path, log=print) -> int:
+    """Claude Code keeps a transcript of every run in ~/.claude/projects. Readings from an earlier,
+    interrupted run are matched to these pages by picture and put in the cache. Returns how many."""
+    root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    files = sorted(root.glob("*bookscan-*/*.jsonl")) if root.exists() else []
+    if not files or not pages:
+        return 0
+    fps = []
+    for p in pages:
+        fps.append(_fingerprint(cv2.imdecode(np.fromfile(str(p), np.uint8), cv2.IMREAD_COLOR)))
+    stack = np.stack([f if f is not None else np.full((64, 48), 1e6, np.float32) for f in fps])
+    best: dict[int, tuple[float, dict]] = {}
+    for f in files:
+        try:
+            image, page = _transcript_reading(f)
+        except OSError:
+            continue
+        if not image or not page:
+            continue
+        fp = _fingerprint(cv2.imdecode(np.frombuffer(image, np.uint8), cv2.IMREAD_COLOR))
+        if fp is None:
+            continue
+        diffs = np.abs(stack - fp).mean(axis=(1, 2))
+        order = np.argsort(diffs)
+        i, d = int(order[0]), float(diffs[order[0]])
+        second = float(diffs[order[1]]) if len(order) > 1 else 1e9
+        # Same picture: nearly identical, and clearly closer than any other page.
+        if d < 6 and d < 0.5 * second and (i not in best or d < best[i][0]):
+            try:
+                cleaned = clean_page(page)
+            except Exception:
+                continue
+            if cleaned["blocks"]:
+                best[i] = (d, cleaned)
+    for i, (_, page) in best.items():
+        (cache_dir / f"{keys[i]}.json").write_text(json.dumps(page, ensure_ascii=False), encoding="utf-8")
+    return len(best)
 
 
 # ------------------------------------------------------------------ 3. Claude chat (drop files in a chat)

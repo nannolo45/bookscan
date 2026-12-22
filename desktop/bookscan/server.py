@@ -97,6 +97,31 @@ def check_token():
         abort(401)
 
 
+def save_job(job: dict) -> None:
+    """Keep a job on disk so a restarted server (container update, NAS reboot) carries on with it."""
+    data = {k: v for k, v in job.items() if k not in ("base", "log")}
+    data["results"] = {k: str(v) for k, v in job.get("results", {}).items()}
+    tmp = job["base"] / "job.json.part"
+    tmp.write_text(json.dumps(data))
+    tmp.replace(job["base"] / "job.json")
+
+
+def load_jobs() -> None:
+    for f in sorted(WORK.glob("*/job.json")):
+        try:
+            job = json.loads(f.read_text())
+        except ValueError:
+            continue
+        job.update(base=f.parent, log=[], results={k: Path(v) for k, v in job.get("results", {}).items()})
+        JOBS[job["id"]] = job
+        if job["state"] in ("queued", "processing"):
+            # Interrupted: run it again. Pages Claude already read come from its cache.
+            job.update(state="queued", stage=0, page=0)
+            QUEUE.put(job["id"])
+    if JOBS:
+        print(f"Loaded {len(JOBS)} saved jobs", flush=True)
+
+
 def get_job(job_id: str) -> dict:
     return JOBS.get(job_id) or abort(404)
 
@@ -171,6 +196,7 @@ def create_job():
     (base / "photos").mkdir(parents=True)
     JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "reader": reader, "crop": crop, "base": base, "state": "uploading",
                     "log": [], "page": 0, "total": 0, "stage": 0, "results": {}, "error": None}
+    save_job(JOBS[job_id])
     return jsonify(id=job_id), 201
 
 
@@ -195,6 +221,7 @@ def start_job(job_id):
     if job["total"] == 0:
         abort(400)
     job["state"] = "queued"
+    save_job(job)
     QUEUE.put(job_id)
     return jsonify(state="queued"), 202
 
@@ -259,6 +286,7 @@ def worker():
         if not job:
             continue
         job["state"] = "processing"
+        save_job(job)
 
         def log(msg: str):
             job["log"].append(msg)
@@ -279,6 +307,7 @@ def worker():
         except Exception as e:  # report to the phone
             job["error"] = str(e)
             job["state"] = "error"
+        save_job(job)
 
 
 def main(argv=None) -> None:
@@ -301,6 +330,7 @@ def main(argv=None) -> None:
     if os.environ.get("BOOKSCAN_DATA"):
         WORK = Path(os.environ["BOOKSCAN_DATA"]) / "jobs"
     WORK.mkdir(parents=True, exist_ok=True)
+    load_jobs()
     threading.Thread(target=worker, daemon=True).start()
     engine = choose_engine(os.environ.get("BOOKSCAN_ENGINE", "auto"))
     print(f"Bookscan server {__version__} on {PUBLIC_URL}  · engine: {engine}")

@@ -30,6 +30,7 @@ class Job:
     reader: str = "ocr"           # "ocr" (free Tesseract), "claude" (API key) or "claude-code" (your Claude plan)
     api_key: str | None = None    # Anthropic API key for reader="claude"
     overrides: dict | None = None  # {page number: page spec} read in a Claude chat or proofread
+    claude_cache: Path | None = None  # where Claude's page readings are kept (default ~/.bookscan/claude-cache)
 
 
 def safe_name(title: str) -> str:
@@ -106,7 +107,8 @@ def run(job: Job, log=print) -> dict[str, Path]:
         from . import claude_reader
         log("  Claude is reading the pages")
         spec = claude_reader.read_book(pages, job.reader, job.api_key, log=log,
-                                       fallback=lambda i: dict(ocr_spec["pages"][i], source="OCR"))
+                                       fallback=lambda i: dict(ocr_spec["pages"][i], source="OCR"),
+                                       cache_dir=job.claude_cache or Path.home() / ".bookscan" / "claude-cache")
         for i, pg in enumerate(spec["pages"]):
             pg.setdefault("source", "Claude")
     else:
