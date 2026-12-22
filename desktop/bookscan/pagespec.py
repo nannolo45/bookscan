@@ -538,6 +538,16 @@ def _plain_page(pg: dict, base_dir: str, page, body: float) -> bytes:
     return doc.tobytes()
 
 
+def render_one(pg: dict, base_dir: str, page, theme: dict, body: float) -> bytes:
+    """One page: its content flowed through columns (flowlayout); the older pinned-box
+    layout only for a page the flow can't make."""
+    from . import flowlayout
+    try:
+        return flowlayout.render_page(pg, base_dir, page, theme, body)
+    except Exception:
+        return _render_page(pg, base_dir, page, theme, body)
+
+
 def render_pdf(spec: dict, base_dir: Path, out_pdf: Path, title: str, page=A4, theme=None, log=print) -> Path:
     """Typeset the whole book. base_dir holds the figure crops named in the spec.
     On the server each page is made in a helper process: a page that crashes the PDF library
@@ -554,7 +564,7 @@ def render_pdf(spec: dict, base_dir: Path, out_pdf: Path, title: str, page=A4, t
     doc = pymupdf.open()
     try:
         for i, pg in enumerate(spec["pages"], 1):
-            ok, data = iso.run(_render_page, pg, str(base_dir), page, theme, body)
+            ok, data = iso.run(render_one, pg, str(base_dir), page, theme, body)
             if not ok:
                 log(f"  page {i}: could not be typeset ({data}); made in a plain style")
                 data = _plain_page(pg, str(base_dir), page, body)
@@ -605,7 +615,7 @@ def to_markdown(spec: dict) -> str:
         for b in pg.get("blocks", []):
             t = b.get("type")
             if t == "figure" and b.get("src") and not b.get("full"):
-                out.append(f"![]({b['src']})")
+                out.append(f"![]({b.get('svg') or b['src']})")
             elif t == "figure" and b.get("full") and b.get("src"):
                 out.append(f"![Cover]({b['src']})")
             elif t == "text":

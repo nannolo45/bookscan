@@ -33,6 +33,7 @@ class Job:
     api_key: str | None = None    # Anthropic API key for reader="claude"
     overrides: dict | None = None  # {page number: page spec} read in a Claude chat or proofread
     claude_cache: Path | None = None  # where Claude's page readings are kept (default ~/.bookscan/claude-cache)
+    redraw: bool = True           # with a Claude reader: diagrams are redrawn as clean vector drawings
 
 
 def safe_name(title: str) -> str:
@@ -158,7 +159,16 @@ def run(job: Job, log=print) -> dict[str, Path]:
         merge_pages(spec, job.overrides)
 
     log("4/4 Rebuilding the pages and writing PDF, HTML and EPUB")
-    results.update(build_outputs(spec, pages, out, job.title, job.languages, job.outputs, log=log))
+    redraw = None
+    if claude and job.redraw:
+        from . import claude_reader
+
+        def redraw(spec, base_dir):
+            log("4/4 Claude is redrawing the diagrams (photos stay photos)")
+            n = claude_reader.redraw_figures(spec, base_dir, job.reader, job.api_key, log=log,
+                                             cache_dir=job.claude_cache or Path.home() / ".bookscan" / "claude-cache")
+            log(f"4/4 {n} diagrams redrawn; rebuilding the pages and writing PDF, HTML and EPUB")
+    results.update(build_outputs(spec, pages, out, job.title, job.languages, job.outputs, log=log, redraw=redraw))
     if job.engine == "docling" and choose_engine("docling") == "docling":
         # Optional: Docling's own Markdown (tables rebuilt as text) next to ours
         extract_docling.extract_book(searchable, out / "docling", job.languages, log=log)
@@ -175,7 +185,7 @@ def merge_pages(spec: dict, pages: dict) -> None:
 
 
 def build_outputs(spec: dict, pages: list[Path], out: Path, title: str, languages: str = "eng",
-                  outputs=("pdf", "md", "html", "epub"), log=print) -> dict[str, Path]:
+                  outputs=("pdf", "md", "html", "epub"), log=print, redraw=None) -> dict[str, Path]:
     """Typeset the book from its page spec: rebuilt PDF, Markdown master, HTML and EPUB."""
     from . import pagespec
     from .versions import VersionOptions, transform
@@ -187,6 +197,8 @@ def build_outputs(spec: dict, pages: list[Path], out: Path, title: str, language
     for pg in spec["pages"]:  # boxes Claude read are approximate: tighten them to the pictures
         pg["snap"] = pg.get("source", spec.get("source")) != "OCR"
     pagespec.crop_figures(spec, pages, images)
+    if redraw:
+        redraw(spec, text_dir)
     pagespec.save(spec, text_dir / "pages.json")
     res: dict[str, Path] = {}
     res["pdf"] = pagespec.render_pdf(spec, text_dir, out / f"{safe_name(title)}.pdf", title, log=log)

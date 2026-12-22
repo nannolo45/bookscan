@@ -47,7 +47,8 @@ def to_epub(md: Path, epub: Path, title: str, lang: str = "en") -> Path:
     else:
         chapters = [text]
     images = sorted((md.parent / "images").glob("*")) if (md.parent / "images").exists() else []
-    media = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+    images = [p for p in images if f"images/{p.name}" in text]  # only the pictures the book shows
+    media = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml"}
 
     toc, files = [], []
     for i, ch in enumerate(chapters, 1):

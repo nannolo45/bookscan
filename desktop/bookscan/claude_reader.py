@@ -474,3 +474,120 @@ def import_answer(text: str) -> list[dict]:
     if not out:
         raise ValueError("The answer has no pages in it")
     return out
+
+
+# ------------------------------------------------------------------ 4. Pictures: redraw diagrams
+
+FIGURE_PROMPT = """This picture comes from a printed book (a wargame rulebook), photographed with a phone.
+
+Decide what it is:
+- "photo": a photograph or painting (miniatures, scenery, a cover illustration). Answer {"kind": "photo"} and nothing else.
+- "diagram": a drawn explanation (unit bases seen from above, arrows, distances, letters and labels, a game board or map, a chart). Redraw it.
+
+For a diagram answer {"kind": "diagram", "svg": "<svg ...>...</svg>"}: a clean vector drawing of the same diagram, as if it had been made for print.
+- Same layout, proportions, labels and colours as the original (flat colours: e.g. green field, yellow-ochre unit bases, black arrows).
+- Keep every label, letter, number and arrow exactly. Represent the little soldier figures on a base by a simple repeated symbol in their colour (e.g. small circles or chevrons in rows), the same count and arrangement.
+- viewBox="0 0 W H" with W/H the picture's aspect ratio, W about 1000. No width/height in pixels beyond the viewBox.
+- Only rect, circle, ellipse, line, polyline, polygon, path, text and g with fill/stroke attributes. No filters, gradients, patterns, images, CSS, scripts or external links. Text in font-family="serif" or "sans-serif".
+- Ignore the photo's flaws (shadows, glare, paper curve, the edge of the next page)."""
+
+FIGURE_SCHEMA = {
+    "type": "object",
+    "properties": {"kind": {"type": "string", "enum": ["photo", "diagram"]}, "svg": {"type": "string"}},
+    "required": ["kind"],
+}
+
+
+def clean_svg(svg: str) -> str | None:
+    """A drawing that is safe and renders: one <svg> with a viewBox, nothing active or external."""
+    import xml.etree.ElementTree as ET
+    svg = (svg or "").strip()
+    m = re.search(r"<svg\b.*</svg>", svg, re.S)
+    if not m:
+        return None
+    svg = m.group(0)
+    try:
+        root = ET.fromstring(svg)
+    except ET.ParseError:
+        return None
+    allowed = {"svg", "g", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text", "tspan", "title"}
+    for el in root.iter():
+        tag = el.tag.split("}")[-1]
+        if tag not in allowed:
+            return None
+        for k in list(el.attrib):
+            if k.lower().startswith("on") or "href" in k.lower():
+                return None
+    if not root.get("viewBox"):
+        return None
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    out = ET.tostring(root, encoding="unicode")
+    if "xmlns=" not in out.split(">", 1)[0]:
+        out = out.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
+    return out
+
+
+def redraw_figure_api(client, image: Path) -> dict:
+    content = [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                     "data": base64.standard_b64encode(_jpeg(image, 1600)).decode("ascii")}},
+        {"type": "text", "text": FIGURE_PROMPT},
+    ]
+    with client.beta.messages.stream(
+        model=MODEL, max_tokens=32000, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+        output_config={"effort": "medium", "format": {"type": "json_schema", "schema": FIGURE_SCHEMA}},
+        messages=[{"role": "user", "content": content}],
+    ) as stream:
+        response = stream.get_final_message()
+    if response.stop_reason in ("refusal", "max_tokens"):
+        raise RuntimeError(f"no drawing ({response.stop_reason})")
+    return json.loads(next(b.text for b in response.content if b.type == "text"))
+
+
+def redraw_figure_cc(image: Path, timeout: int = 900) -> dict:
+    with tempfile.TemporaryDirectory(prefix="bookscan-fig-") as tmp:
+        (Path(tmp) / "picture.jpg").write_bytes(_jpeg(image, 1600))
+        args = ["-p", "Look at the image file picture.jpg in the current folder (use the Read tool), then answer.\n\n"
+                + FIGURE_PROMPT, "--output-format", "json", "--json-schema", json.dumps(FIGURE_SCHEMA),
+                "--allowedTools", "Read", "--permission-mode", "dontAsk", "--max-turns", "6"]
+        data = _run_cc(args, tmp, timeout)
+    out = data.get("structured_output")
+    return out if isinstance(out, dict) else parse_json(str(data.get("result", "")))
+
+
+def redraw_figures(spec: dict, base_dir: Path, mode: str, api_key: str | None = None, log=print,
+                   cache_dir: Path | None = None, workers: int | None = None) -> int:
+    """Diagrams become vector drawings (an .svg next to the photo crop); photos stay photos. Each answer is
+    cached by the picture, so a rebuild never asks twice. Returns how many were redrawn."""
+    figs = [b for pg in spec["pages"] for b in pg.get("blocks", [])
+            if b.get("type") == "figure" and b.get("src") and not b.get("full")]
+    if not figs:
+        return 0
+    client = _client(api_key) if mode == "claude" else None
+    cache = Path(cache_dir or Path.home() / ".bookscan" / "claude-cache") / "figures"
+    cache.mkdir(parents=True, exist_ok=True)
+    done, drawn = [0], [0]
+
+    def one(b):
+        img = Path(base_dir) / b["src"]
+        key = hashlib.sha256(img.read_bytes()).hexdigest()
+        cached = cache / f"{key}.json"
+        try:
+            ans = json.loads(cached.read_text(encoding="utf-8")) if cached.exists() else None
+            if ans is None:
+                ans = redraw_figure_api(client, img) if mode == "claude" else redraw_figure_cc(img)
+                cached.write_text(json.dumps(ans, ensure_ascii=False), encoding="utf-8")
+            svg = clean_svg(ans.get("svg", "")) if ans.get("kind") == "diagram" else None
+            if svg:
+                svg_path = (Path(base_dir) / b["src"]).with_suffix(".svg")  # next to the photo crop
+                svg_path.write_text(svg, encoding="utf-8")
+                b["svg"] = str(Path(b["src"]).with_suffix(".svg").as_posix())
+                drawn[0] += 1
+        except Exception as e:
+            log(f"  picture {b['src']}: kept as a photo ({str(e)[:120]})")
+        done[0] += 1
+        log(f"  Claude looking at picture {done[0]}/{len(figs)}")
+
+    with ThreadPoolExecutor(workers or (4 if mode == "claude" else 2)) as pool:
+        list(pool.map(one, figs))
+    return drawn[0]
