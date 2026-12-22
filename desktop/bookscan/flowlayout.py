@@ -117,7 +117,7 @@ def _table_html(b: dict, theme: dict) -> str:
     for ri, row in enumerate(b.get("rows", [])):
         cls = "a" if (ri % 2 and b.get("style") == "banded") else "n"
         rows.append(f'<tr class="{cls}">' + "".join(
-            f'<td class="{"first" if ci == 0 else "c"}">{_inline(c, theme)}</td>' for ci, c in enumerate(row)) + "</tr>")
+            f'<td class="{"first" if ci == 0 else "c"}">{_inline(str(c), theme).replace(chr(10), "<br/>")}</td>' for ci, c in enumerate(row)) + "</tr>")
     return '<table class="t">' + "".join(rows) + "</table>"
 
 

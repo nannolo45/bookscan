@@ -605,7 +605,9 @@ def _md_table(b: dict) -> str:
         names = head[0] if head else [""] * width
 
     def cell(t):
-        return plain(t).replace("|", "\\|").strip() or " "
+        # a cell with several lines (two troop types in one cell) must stay on one table row
+        lines = [ln.strip() for ln in plain(str(t)).replace("|", "\\|").splitlines() if ln.strip()]
+        return "<br/>".join(lines) or " "
     lines = ["| " + " | ".join(cell(c) for c in names) + " |", "|" + "|".join("---" for _ in names) + "|"]
     lines += ["| " + " | ".join(cell(c) for c in r) + " |" for r in rows]
     return "\n".join(lines)
