@@ -607,7 +607,7 @@ fun SettingsScreen(vm: BookViewModel) {
             SectionLabel("Where to process books")
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardBg).border(1.dp, Line, RoundedCornerShape(14.dp))) {
                 ChoiceRow("On this phone", "Works anywhere, no setup. Slower for big books.", saved.processing == "phone") {
-                    vm.saveSettings(saved.copy(processing = "phone"))
+                    vm.saveSettings(saved.copy(processing = "phone", reader = "ocr"))
                 }
                 HorizontalDivider(color = Line)
                 ChoiceRow("On my server", "Your computer or NAS does the work. Faster, and rebuilds tables.", saved.processing == "server") {
@@ -639,34 +639,36 @@ fun SettingsScreen(vm: BookViewModel) {
                 }
                 Text("The phone must reach the server: same Wi-Fi at home, or a VPN such as Tailscale when you are away.",
                     color = Muted, fontSize = 13.sp)
-                SectionLabel("Reading the words")
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardBg).border(1.dp, Line, RoundedCornerShape(14.dp))) {
-                    ChoiceRow("Free OCR", "No cost. Expect some misread words on photos.", saved.reader == "ocr") {
-                        vm.saveSettings(saved.copy(reader = "ocr"))
-                    }
-                    HorizontalDivider(color = Line)
-                    ChoiceRow("My Claude plan", "Claude reads each page with your Pro, Max or Ultra plan, no API key. " +
-                        "Runs Claude Code on the server: put your token from `claude setup-token` in CLAUDE_CODE_OAUTH_TOKEN.",
-                        saved.reader == "claude-code") {
-                        vm.saveSettings(saved.copy(reader = "claude-code"))
-                    }
-                    HorizontalDivider(color = Line)
-                    ChoiceRow("Claude with an API key", "Same reading, billed per page to the server's ANTHROPIC_API_KEY.", saved.reader == "claude") {
-                        vm.saveSettings(saved.copy(reader = "claude"))
-                    }
+            }
+            SectionLabel("Reading the words")
+            if (saved.processing != "server") Text("Claude reads pages on your server. Choosing Claude switches processing to \"On my server\".",
+                color = Muted, fontSize = 13.sp)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardBg).border(1.dp, Line, RoundedCornerShape(14.dp))) {
+                ChoiceRow("Free OCR", "No cost. Expect some misread words on photos.", saved.reader == "ocr") {
+                    vm.saveSettings(saved.copy(reader = "ocr"))
                 }
-                if (saved.reader != "ocr") {
-                    var claudeMsg by remember(saved.reader) { mutableStateOf<String?>(null) }
-                    var checking by remember { mutableStateOf(false) }
-                    OutlinedButton({
-                        checking = true; claudeMsg = null
-                        scope.launch { claudeMsg = vm.checkServerClaude(saved); checking = false }
-                    }, Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(14.dp), enabled = !checking) {
-                        Text(if (checking) "Checking… (up to a minute)" else "Check Claude on the server", color = Ink)
-                    }
-                    claudeMsg?.let {
-                        Text(it, fontSize = 14.sp, color = if (it.startsWith("✓")) LocalPalette.current.success else Accent)
-                    }
+                HorizontalDivider(color = Line)
+                ChoiceRow("My Claude plan", "Claude reads each page with your Pro, Max or Ultra plan, no API key. " +
+                    "Runs Claude Code on the server: put your token from `claude setup-token` in CLAUDE_CODE_OAUTH_TOKEN.",
+                    saved.reader == "claude-code") {
+                    vm.saveSettings(saved.copy(reader = "claude-code", processing = "server"))
+                }
+                HorizontalDivider(color = Line)
+                ChoiceRow("Claude with an API key", "Same reading, billed per page to the server's ANTHROPIC_API_KEY.", saved.reader == "claude") {
+                    vm.saveSettings(saved.copy(reader = "claude", processing = "server"))
+                }
+            }
+            if (saved.reader != "ocr" && saved.processing == "server") {
+                var claudeMsg by remember(saved.reader) { mutableStateOf<String?>(null) }
+                var checking by remember { mutableStateOf(false) }
+                OutlinedButton({
+                    checking = true; claudeMsg = null
+                    scope.launch { claudeMsg = vm.checkServerClaude(saved); checking = false }
+                }, Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(14.dp), enabled = !checking) {
+                    Text(if (checking) "Checking… (up to a minute)" else "Check Claude on the server", color = Ink)
+                }
+                claudeMsg?.let {
+                    Text(it, fontSize = 14.sp, color = if (it.startsWith("✓")) LocalPalette.current.success else Accent)
                 }
             }
             SectionLabel("App updates")
