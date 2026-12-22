@@ -12,6 +12,7 @@ Every request needs the server's secret token, which the QR code carries.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import faulthandler
 import os
 import io
@@ -233,8 +234,59 @@ def upload_page(job_id, n):
     body = request.get_data()
     if not body[:3] == b"\xff\xd8\xff":  # JPEG only
         abort(415)
-    (job["base"] / "photos" / f"{n:05d}.jpg").write_bytes(body)
+    target = job["base"] / "photos" / f"{n:05d}.jpg"
+    target.write_bytes(body)
+    keep_page(target, hashlib.sha256(body).hexdigest())
     return "", 204
+
+
+@app.put("/api/jobs/<job_id>/pages/<int:n>/known/<sha>")
+def reuse_page(job_id, n, sha):
+    """The phone offers a page by its SHA-256 first: 204 if this server already has that
+    picture (from an earlier job), 404 if the phone must upload it."""
+    job = get_job(job_id)
+    if job["state"] != "uploading" or not (1 <= n <= 5000) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+        abort(409)
+    stored = pages_dir() / f"{sha}.jpg"
+    if not stored.exists():
+        abort(404)
+    _link(stored, job["base"] / "photos" / f"{n:05d}.jpg")
+    return "", 204
+
+
+def pages_dir() -> Path:
+    d = WORK / "_pages"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _link(src: Path, dst: Path) -> None:
+    dst.unlink(missing_ok=True)
+    try:
+        os.link(src, dst)  # no extra disk space
+    except OSError:
+        shutil.copyfile(src, dst)
+
+
+def keep_page(path: Path, sha: str) -> None:
+    """Remember an uploaded page by its content, so later jobs needn't upload it again."""
+    stored = pages_dir() / f"{sha}.jpg"
+    if not stored.exists():
+        _link(path, stored)
+
+
+def index_old_pages() -> None:
+    """Pages uploaded before the page store existed are added to it once."""
+    marker = pages_dir() / ".indexed"
+    if marker.exists():
+        return
+    n = 0
+    for f in WORK.glob("*/photos/*.jpg"):
+        keep_page(f, hashlib.sha256(f.read_bytes()).hexdigest())
+        n += 1
+    marker.write_text("1")
+    if n:
+        print(f"Indexed {n} uploaded pages", flush=True)
 
 
 @app.post("/api/jobs/<job_id>/start")
@@ -374,6 +426,7 @@ def main(argv=None) -> None:
         WORK = Path(os.environ["BOOKSCAN_DATA"]) / "jobs"
     WORK.mkdir(parents=True, exist_ok=True)
     faulthandler.enable()  # a crash inside native code prints where it happened
+    index_old_pages()
     load_jobs()
     threading.Thread(target=worker, daemon=True).start()
     engine = choose_engine(os.environ.get("BOOKSCAN_ENGINE", "auto"))

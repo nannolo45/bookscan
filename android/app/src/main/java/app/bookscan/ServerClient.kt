@@ -8,6 +8,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
 /**
@@ -64,8 +65,17 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
             jobId = JSONObject(request("POST", "/api/jobs", body.toByteArray(), "application/json").decodeToString())
                 .getString("id")
             pages.forEachIndexed { i, f ->
-                onProgress(Progress(0, i + 1, pages.size, "Uploading page ${i + 1} of ${pages.size}"))
-                retry { request("PUT", "/api/jobs/$jobId/pages/${i + 1}", f.readBytes(), "image/jpeg") }
+                onProgress(Progress(0, i + 1, pages.size, "Sending page ${i + 1} of ${pages.size}"))
+                val bytes = f.readBytes()
+                val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                // The server keeps pages from earlier jobs: only upload the ones it doesn't have.
+                val known = try {
+                    retry { request("PUT", "/api/jobs/$jobId/pages/${i + 1}/known/$sha") }; true
+                } catch (e: IOException) {
+                    if (e.message?.contains("answered 404") != true) throw e
+                    false
+                }
+                if (!known) retry { request("PUT", "/api/jobs/$jobId/pages/${i + 1}", bytes, "image/jpeg") }
             }
             request("POST", "/api/jobs/$jobId/start")
             jobFile.writeText(jobId)
@@ -175,6 +185,7 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
         repeat(times) { attempt ->
             try { return block() } catch (e: IOException) {
                 if (e.message?.contains("token") == true) throw e
+                if (e.message?.contains("Server answered 4") == true) throw e  // a real answer: no point retrying
                 last = e; delay(2000L * (attempt + 1))
             }
         }
