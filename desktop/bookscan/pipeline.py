@@ -33,6 +33,7 @@ class Job:
     api_key: str | None = None    # Anthropic API key for reader="claude"
     overrides: dict | None = None  # {page number: page spec} read in a Claude chat or proofread
     claude_cache: Path | None = None  # where Claude's page readings are kept (default ~/.bookscan/claude-cache)
+    sheet_pages: int = 0          # the last pages are a separate sheet (a quick reference card): own PDF
     redraw: bool = True           # with a Claude reader: diagrams are redrawn as clean vector drawings
 
 
@@ -168,7 +169,8 @@ def run(job: Job, log=print) -> dict[str, Path]:
             n = claude_reader.redraw_figures(spec, base_dir, job.reader, job.api_key, log=log,
                                              cache_dir=job.claude_cache or Path.home() / ".bookscan" / "claude-cache")
             log(f"4/4 {n} diagrams redrawn; rebuilding the pages and writing PDF, HTML and EPUB")
-    results.update(build_outputs(spec, pages, out, job.title, job.languages, job.outputs, log=log, redraw=redraw))
+    results.update(build_outputs(spec, pages, out, job.title, job.languages, job.outputs, log=log, redraw=redraw,
+                                 sheet=job.sheet_pages))
     if job.engine == "docling" and choose_engine("docling") == "docling":
         # Optional: Docling's own Markdown (tables rebuilt as text) next to ours
         extract_docling.extract_book(searchable, out / "docling", job.languages, log=log)
@@ -185,7 +187,7 @@ def merge_pages(spec: dict, pages: dict) -> None:
 
 
 def build_outputs(spec: dict, pages: list[Path], out: Path, title: str, languages: str = "eng",
-                  outputs=("pdf", "md", "html", "epub"), log=print, redraw=None) -> dict[str, Path]:
+                  outputs=("pdf", "md", "html", "epub"), log=print, redraw=None, sheet: int = 0) -> dict[str, Path]:
     """Typeset the book from its page spec: rebuilt PDF, Markdown master, HTML and EPUB."""
     from . import pagespec
     from .versions import VersionOptions, transform
@@ -201,14 +203,20 @@ def build_outputs(spec: dict, pages: list[Path], out: Path, title: str, language
         redraw(spec, text_dir)
     pagespec.save(spec, text_dir / "pages.json")
     res: dict[str, Path] = {}
-    res["pdf"] = pagespec.render_pdf(spec, text_dir, out / f"{safe_name(title)}.pdf", title, log=log)
+    sheet = sheet if 0 < sheet < len(spec["pages"]) else 0
+    book_part = dict(spec, pages=spec["pages"][:len(spec["pages"]) - sheet])
+    res["pdf"] = pagespec.render_pdf(book_part, text_dir, out / f"{safe_name(title)}.pdf", title, log=log)
+    if sheet:  # same type size as the book, so it looks like it belongs with it
+        sheet_part = dict(spec, pages=spec["pages"][-sheet:], body_size=book_part.get("body_size"))
+        res["sheet"] = pagespec.render_pdf(sheet_part, text_dir, out / f"{safe_name(title)} (reference sheet).pdf",
+                                           f"{title}: reference sheet", log=log)
     md = text_dir / "book.md"
     md.write_text(pagespec.to_markdown(spec), encoding="utf-8")
     res["md"] = md
     # book.md is the master (tables kept as text and picture); the main HTML/EPUB
     # are made from a clean copy of it. Other versions: see versions.py.
     view = text_dir / "book.view.md"
-    view.write_text(transform(md.read_text(encoding="utf-8"), VersionOptions()), encoding="utf-8")
+    view.write_text(transform(md.read_text(encoding="utf-8"), VersionOptions(tables="table")), encoding="utf-8")
     if "html" in outputs:
         res["html"] = to_html(view, title).replace(text_dir / "book.html")
     if "epub" in outputs:

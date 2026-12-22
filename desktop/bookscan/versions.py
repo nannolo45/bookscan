@@ -48,7 +48,7 @@ def transform(md: str, opts: VersionOptions) -> str:
         img = "\n".join(IMAGE_LINE.findall(body)).strip()
         text = IMAGE_LINE.sub("", body).strip()
         if opts.tables == "table":
-            out = text
+            out = text or img  # a table read only as a picture stays a picture
         elif opts.tables == "image":
             out = img
         else:

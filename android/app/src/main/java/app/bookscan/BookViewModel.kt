@@ -95,6 +95,10 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
         store.save(book.copy(title = title.ifBlank { book.title }, language = language)); refresh()
     }
 
+    fun setSheet(book: Book, pages: Int) {
+        store.save(book.copy(sheet = pages.coerceIn(0, 8))); refresh()
+    }
+
     fun addPages(book: Book, uris: List<Uri>, raw: Boolean = false) = viewModelScope.launch {
         withContext(Dispatchers.IO) { store.addPages(book, uris, raw) }
         refresh()

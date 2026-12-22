@@ -445,12 +445,15 @@ def crop_figures(spec: dict, page_images: list[Path], out_dir: Path, snap=True) 
             if not b.get("full"):
                 crop = _paper_white(crop)
             name = f"page{n:03d}_{k}.jpg"
-            # about 200 dpi at full page width is plenty for print and keeps the book small
+            # about 200 dpi at full page width is plenty for print and keeps the book small.
+            # A table Claude read as text is only kept as a picture for reference: smaller still.
+            backup = b["type"] == "table" and (b.get("rows") or b.get("header"))
+            cap, quality = (1100, 70) if backup else (1400, 80)
             ch, cw = crop.shape[:2]
-            scale = min(1.0, 1600 / max(ch, cw, 1))
+            scale = min(1.0, cap / max(ch, cw, 1))
             if scale < 1:
                 crop = cv2.resize(crop, (int(cw * scale), int(ch * scale)), interpolation=cv2.INTER_AREA)
-            cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 82, cv2.IMWRITE_JPEG_PROGRESSIVE, 1])[1].tofile(str(out_dir / name))
+            cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, quality, cv2.IMWRITE_JPEG_PROGRESSIVE, 1])[1].tofile(str(out_dir / name))
             b["src"] = f"{out_dir.name}/{name}"
 
 
@@ -560,7 +563,7 @@ def render_pdf(spec: dict, base_dir: Path, out_pdf: Path, title: str, page=A4, t
     if not body:
         ok, body = iso.run(book_size, spec, theme, page)
         body = body if ok else 10.0
-    body = float(body)
+    body = spec["body_size"] = float(body)
     doc = pymupdf.open()
     try:
         for i, pg in enumerate(spec["pages"], 1):

@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -289,6 +290,7 @@ fun PagesScreen(vm: BookViewModel, initial: Book) {
     var selected by remember { mutableStateOf<Int?>(null) }
     var rename by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var sheetDialog by remember { mutableStateOf(false) }
     val scan = rememberScanner { vm.addPages(book, it) }
     val pick = rememberPhotoPicker { vm.addPages(book, it, raw = true) }
     // Saved so it survives the activity being recreated while the scanner is open.
@@ -304,6 +306,7 @@ fun PagesScreen(vm: BookViewModel, initial: Book) {
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text("Rename") }, { menu = false; rename = true })
                     DropdownMenuItem({ Text("Add photos from gallery") }, { menu = false; pick() })
+                    DropdownMenuItem({ Text("Reference sheet at the end…") }, { menu = false; sheetDialog = true })
                     if (book.isDigitized()) DropdownMenuItem({ Text("Open digital book") }, { menu = false; vm.go(Screen.Result(book.id)) })
                     DropdownMenuItem({ Text("Delete book") }, { menu = false; vm.deleteBook(book) })
                 }
@@ -320,7 +323,8 @@ fun PagesScreen(vm: BookViewModel, initial: Book) {
                         .border(if (selected == i) BorderStroke(2.dp, Accent) else BorderStroke(1.dp, Line), RoundedCornerShape(6.dp))) {
                         Thumb(f, Modifier.fillMaxSize())
                     }
-                    Text("${i + 1}", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
+                    Text(if (i >= pages.size - book.sheet) "${i + 1} · sheet" else "${i + 1}", fontSize = 12.sp,
+                        color = if (i >= pages.size - book.sheet) Accent else Muted, modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
@@ -355,6 +359,26 @@ fun PagesScreen(vm: BookViewModel, initial: Book) {
         )
     }
     if (rename) TitleDialog("Rename book", book.title) { t -> rename = false; if (t != null) vm.rename(book, t, book.language) }
+    if (sheetDialog) {
+        var n by remember { mutableStateOf(book.sheet) }
+        AlertDialog(
+            onDismissRequest = { sheetDialog = false },
+            title = { Text("Reference sheet") },
+            text = {
+                Column {
+                    Text("If the last pages are really a separate sheet (like a quick reference card), " +
+                        "they get a PDF of their own and are left out of the book's PDF.", color = Muted, fontSize = 14.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
+                        OutlinedButton({ if (n > 0) n-- }) { Text("−") }
+                        Text(if (n == 0) "No sheet" else "Last $n pages", Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 16.sp)
+                        OutlinedButton({ if (n < 8) n++ }) { Text("+") }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ vm.setSheet(book, n); sheetDialog = false }) { Text("Save") } },
+            dismissButton = { TextButton({ sheetDialog = false }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
@@ -420,7 +444,9 @@ fun ResultScreen(vm: BookViewModel, book: Book) {
     var tab by remember { mutableIntStateOf(0) }
     val out = book.outDir
     val files = remember(book) { out.listFiles()?.toList().orEmpty() }
-    fun find(ext: String) = files.firstOrNull { it.name.endsWith(ext) && !it.name.startsWith("page_") && !it.name.startsWith("book.") }
+    fun find(ext: String) = files.firstOrNull { it.name.endsWith(ext) && !it.name.startsWith("page_") && !it.name.startsWith("book.")
+        && !it.name.endsWith("(reference sheet).pdf") }
+    val sheetPdf = files.firstOrNull { it.name.endsWith("(reference sheet).pdf") }
     var showVersions by remember { mutableStateOf(false) }
     if (showVersions) VersionsDialog(book) { showVersions = false }
 
@@ -463,7 +489,7 @@ fun ResultScreen(vm: BookViewModel, book: Book) {
         Column(Modifier.fillMaxWidth().background(CardBg).padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Export", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                TextButton({ saveAllToDownloads(context, book, listOfNotNull(find(".pdf"), find(".epub"), find(".zip"))) }) {
+                TextButton({ saveAllToDownloads(context, book, listOfNotNull(find(".pdf"), find(".epub"), find(".zip"), sheetPdf)) }) {
                     Text("Save all to Downloads")
                 }
             }
@@ -471,6 +497,9 @@ fun ResultScreen(vm: BookViewModel, book: Book) {
                 ExportButton("PDF", "searchable", Modifier.weight(1f)) { find(".pdf")?.let { share(context, it) } }
                 ExportButton("EPUB", "e-reader", Modifier.weight(1f)) { find(".epub")?.let { share(context, it) } }
                 ExportButton("HTML", "+ images", Modifier.weight(1f)) { find(".zip")?.let { share(context, it) } }
+            }
+            if (sheetPdf != null) TextButton({ share(context, sheetPdf) }, Modifier.fillMaxWidth()) {
+                Text("Share the reference sheet (PDF)")
             }
             if (Versions.hasMaster(book)) TextButton({ showVersions = true }, Modifier.fillMaxWidth()) {
                 Text("Make another version (text only, tables…)")

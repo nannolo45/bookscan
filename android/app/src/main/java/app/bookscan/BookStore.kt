@@ -16,6 +16,8 @@ data class Book(
     val title: String,
     val language: String,
     val dir: File,
+    /** The last [sheet] pages are a separate reference sheet: they get a PDF of their own. */
+    val sheet: Int = 0,
 ) {
     val pagesDir get() = File(dir, "pages")
     val outDir get() = File(dir, "out")
@@ -47,7 +49,7 @@ class BookStore(private val context: Context) {
 
     fun save(book: Book) {
         File(book.dir, "meta.json").writeText(
-            JSONObject().put("title", book.title).put("language", book.language).toString()
+            JSONObject().put("title", book.title).put("language", book.language).put("sheet", book.sheet).toString()
         )
     }
 
@@ -125,6 +127,6 @@ class BookStore(private val context: Context) {
         val meta = File(dir, "meta.json")
         if (!meta.exists()) return null
         val j = JSONObject(meta.readText())
-        return Book(dir.name, j.optString("title", "Book"), j.optString("language", "en"), dir)
+        return Book(dir.name, j.optString("title", "Book"), j.optString("language", "en"), dir, j.optInt("sheet", 0))
     }
 }

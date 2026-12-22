@@ -61,7 +61,7 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
         }
         if (jobId == null) {
             val body = JSONObject().put("title", book.title).put("lang", tesseractLang(book.language)).put("reader", reader)
-                .put("crop", book.hasRawPhotos()).toString()
+                .put("crop", book.hasRawPhotos()).put("sheet", book.sheet).toString()
             jobId = JSONObject(request("POST", "/api/jobs", body.toByteArray(), "application/json").decodeToString())
                 .getString("id")
             pages.forEachIndexed { i, f ->
@@ -111,8 +111,10 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
         onProgress(Progress(2, pages.size, pages.size, "Downloading your book"))
         val safe = book.title.replace(Regex("[^\\w\\- ]"), "").trim().ifEmpty { "Book" }
         val results = mutableListOf<File>()
-        for ((kind, name) in listOf("pdf" to "$safe.pdf", "epub" to "$safe.epub", "zip" to "$safe (text and images).zip")) {
+        for ((kind, name) in listOf("pdf" to "$safe.pdf", "epub" to "$safe.epub", "zip" to "$safe (text and images).zip",
+                "sheet" to "$safe (reference sheet).pdf")) {
             val f = File(out, name)
+            f.delete()  // an old file must not pass for this run's
             runCatching { download("/api/jobs/$jobId/files/$kind", f) }.onSuccess { results += f }
         }
         // Unpack the text and images so the app can show them.

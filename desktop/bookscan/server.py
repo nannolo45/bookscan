@@ -215,12 +215,16 @@ def create_job():
     # false: the pages are already cropped and straightened (the phone's document scanner),
     # so the server uses them as they are instead of cropping them a second time.
     crop = data.get("crop", True) is not False
+    try:  # the last pages are a separate reference sheet: a PDF of their own
+        sheet = max(0, min(8, int(data.get("sheet", 0))))
+    except (TypeError, ValueError):
+        sheet = 0
     if not re.fullmatch(r"[a-z_]{3,8}(\+[a-z_]{3,8})*", lang):
         abort(400)
     job_id = uuid.uuid4().hex[:12]
     base = WORK / job_id
     (base / "photos").mkdir(parents=True)
-    JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "reader": reader, "crop": crop, "base": base, "state": "uploading",
+    JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "reader": reader, "crop": crop, "sheet": sheet, "base": base, "state": "uploading",
                     "log": [], "page": 0, "total": 0, "stage": 0, "results": {}, "error": None}
     save_job(JOBS[job_id])
     return jsonify(id=job_id), 201
@@ -326,7 +330,7 @@ def job_status(job_id):
 def job_file(job_id, kind):
     job = get_job(job_id)
     res = job["results"]
-    if kind in ("pdf", "epub", "scan") and kind in res:
+    if kind in ("pdf", "epub", "scan", "sheet") and kind in res:
         return send_file(res[kind], as_attachment=True)
     if kind == "zip" and "md" in res:
         folder = res["md"].parent
@@ -394,7 +398,7 @@ def worker():
             job["results"] = run(Job(photos_dir=job["base"] / "photos", out_dir=job["base"] / "output",
                                      title=job["title"], languages=job["lang"],
                                      engine=os.environ.get("BOOKSCAN_ENGINE", "auto"),
-                                     reader=job.get("reader", "ocr"),
+                                     reader=job.get("reader", "ocr"), sheet_pages=job.get("sheet", 0),
                                      prep=PrepOptions() if job.get("crop", True)
                                      else PrepOptions(crop=False, split="no", dewarp=False),
                                      api_key=os.environ.get("ANTHROPIC_API_KEY") or None), log=log)
