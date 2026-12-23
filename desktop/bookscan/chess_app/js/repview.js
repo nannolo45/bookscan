@@ -60,7 +60,7 @@ export class RepView {
   }
   startTraining(rep, back = this.back, more = 0) {
     const today = this.todayFor(rep, more); if (!today.due.length && !today.fresh.length) return;
-    this.train?.stop(); this.train = null; this.engineOn = false; this.extra = null;
+    this.stopCheck(); this.train?.stop(); this.train = null; this.engineOn = false; this.extra = null;
     if (this.rep !== rep || this.c.$('#rep').hidden) this.open(rep.id, back, 'train');
     this.orient = rep.color; this.train = new RepTrainer(this, today); this.train.nextLine();
   }
@@ -115,7 +115,7 @@ export class RepView {
     this.c.ls.set('lastRep', id);
     this.c.showView('rep'); this.render();
   }
-  quit() { this.train?.stop(); this.train = null; }
+  quit() { this.stopCheck(); this.train?.stop(); this.train = null; }
   leave() { this.quit(); this.c.showView(this.back); }
   goBack() { if (this.train) { this.stopTraining(); return true; } if (this.extra) { this.extra = null; this.render(); return true; } this.leave(); return true; }
   get fen() { return this.extra?.fen || this.path.at(-1)?.fen || this.root; }
@@ -135,6 +135,7 @@ export class RepView {
     }
     return null;
   }
+  goGap(g) { this.goPath(g.root, g.sans); this.engineOn = true; this.render(); }
   goKey(key) { const p = this.pathOf(key); if (p) this.goPath(p.root, p.sans); }
   step(san) { const m = tryMove(this.fen, san); if (!m) return; this.path.push(m); this.extra = null; this.render(); }
   nav(d) {
@@ -175,10 +176,10 @@ export class RepView {
     const text = R.lineText(this.root, this.path.map(m => m.san));
     $('#repStatus').innerHTML = `${text ? `<b>${esc(text)}</b>` : 'Start position'} · ${turn === 'white' ? 'White' : 'Black'} to move`;
     $('#repStatus').scrollLeft = 1e6;
-    const open = R.openKeys(r).length;
+    const open = R.openKeys(r).length + R.warningsOf(r).length;
     for (const t of document.querySelectorAll('#repTabs [data-tab]')) t.setAttribute('aria-selected', String(t.dataset.tab === this.tab));
-    $('#repTabs [data-tab=decide]').textContent = open ? `To decide (${open})` : 'To decide';
-    $('#repPane').innerHTML = this.tab === 'moves' ? this.movesHtml() : this.tab === 'lines' ? this.linesHtml() : this.tab === 'train' ? this.trainHtml() : this.decideHtml();
+    $('#repTabs [data-tab=decide]').textContent = open ? `To do (${open})` : 'To do';
+    this.renderPane();
     this.analyse(b);
   }
   renderTraining() {
@@ -199,14 +200,14 @@ export class RepView {
     const { esc, ls } = this.c, r = this.rep, auto = `<label class="check"><input id="repAuto" type="checkbox" ${ls.get('repAuto', false) ? 'checked' : ''}> Add the moves I play on the board</label>`;
     if (this.extra) return `<p><b>${esc(this.label(this.extra.san, this.path.at(-1)?.fen || this.root))}</b> is not in this repertoire.</p><div class="row"><button class="btn primary" data-do="add" type="button">Add it</button><button class="btn" data-do="undo" type="button">Take it back</button></div>${auto}`;
     const p = this.pos, mine = R.isMine(r, this.fen), key = posKey(this.fen);
-    if (!p) return `<p class="muted">${mine ? 'You have no answer here yet.' : 'The line ends here.'} Play a move on the board to go on, or add lines from a book.</p>${auto}`;
+    if (!p) return `<p class="muted">${mine ? 'You have no answer here yet.' : 'The line ends here.'} Play a move on the board to go on, or add lines from a book.</p>${mine && this.path.length && !r.skip?.[key] ? '<div class="row"><button type="button" class="btn" data-do="skip">No answer needed</button></div>' : ''}${auto}`;
     const sans = Object.keys(p.moves).sort((a, b) => (b === p.play) - (a === p.play));
     return `<h3 class="repHead">${mine ? 'You play' : `${r.color === 'white' ? 'Black' : 'White'} can play`}</h3>${sans.map(san => {
       const m = p.moves[san], own = mine && san === p.play, note = m.src.find(s => s.note)?.note || '';
       return `<div class="repMove${own ? ' own' : ''}"><div class="repRow"><button type="button" class="repSan" data-go="${esc(san)}">${esc(this.label(san))}${m.nags.map(x => esc(NAG_TEXT[x] || '')).join('')}</button>
         ${mine && !own ? `<span class="muted small">${p.open === san ? 'to decide' : 'alternative'}</span><button type="button" class="ghost small" data-play="${esc(san)}">Play this</button>` : ''}
         <button type="button" class="bookMenu" data-del="${esc(san)}" aria-label="Remove ${esc(san)}">✕</button></div>
-        ${note ? `<p class="repNote">${esc(note)}</p>` : ''}<div class="repSrc">${this.srcHtml(m, key, san)}</div></div>`;
+        ${own && R.isWarning(m) ? this.evHtml(m, p) : ''}${note ? `<p class="repNote">${esc(note)}</p>` : ''}<div class="repSrc">${this.srcHtml(m, key, san)}</div></div>`;
     }).join('')}${auto}`;
   }
   linesHtml() {
@@ -216,7 +217,7 @@ export class RepView {
   }
   decideHtml() {
     const { esc, miniBoard } = this.c, keys = R.openKeys(this.rep);
-    if (!keys.length) return '<p class="muted">Nothing to decide. When two books give you different moves in the same position, you choose between them here.</p>';
+    if (!keys.length) return '<p class="muted">Nothing to choose. When two books give you different moves in the same position, you choose between them here.</p>';
     return keys.slice(0, 50).map(k => {
       const p = this.rep.pos[k], card = (san, what) => `<div class="repChoice"><small class="muted">${what}</small><button type="button" class="btn" data-choose="${esc(san)}" data-key="${esc(k)}">${esc(this.label(san, p.fen))}</button><div class="repSrc">${this.srcHtml(p.moves[san], k, san)}</div></div>`;
       return `<div class="card repDecide">${miniBoard(p.fen, `data-key="${esc(k)}" role="button" tabindex="0" aria-label="Show on the board"`)}<div class="repChoices">${card(p.play, 'You play')}${card(p.open, 'New')}</div></div>`;
@@ -229,6 +230,11 @@ export class RepView {
     if (d.do === 'train') return this.startTraining(r);
     if (d.do === 'more') return this.startTraining(r, this.back, 10);
     if (d.do === 'active') { R.setActive(this.list, r); this.render(); return this.saveColor(r); }
+    if (d.do === 'check') return this.checkMoves();
+    if (d.do === 'checkstop') { this.stopCheck(); return this.renderPane(); }
+    if (d.gap) return this.goGap(R.gapsOf(r)[+d.gap]);
+    if (d.skip || d.do === 'skip') { R.skipGap(r, d.skip || posKey(this.fen)); this.render(); return this.save(r); }
+    if (d.keep) { const p = r.pos[d.keep]; p.moves[p.play].ev.keep = 1; this.render(); return this.save(r); }
     if (d.rename) return this.renameChapter(d.rename);
     if (d.src !== undefined) return this.c.openInBook(r.pos[d.key].moves[d.san].src[+d.src], r.pos[d.key].fen, d.san);
     if (d.go) return this.step(d.go);
@@ -244,10 +250,60 @@ export class RepView {
     } else return;
     this.render(); await this.save(r);
   }
+  // ---------- to do ----------
+  todoHtml() {
+    const r = this.rep, { esc } = this.c, gaps = R.gapsOf(r), warn = R.warningsOf(r), left = R.unchecked(r).length, max = 100;
+    return `<h3 class="repHead">Choose your move</h3>${this.decideHtml()}
+      <h3 class="repHead">Gaps${gaps.length ? ` (${gaps.length})` : ''}</h3>${gaps.length ? `<p class="muted small">Here your opponent has moved and you have no answer yet.</p>${gaps.slice(0, max).map((g, i) => `<div class="repRow repGap"><button type="button" data-gap="${i}">${esc(R.lineText(g.root, g.sans))}</button><button type="button" class="ghost small" data-skip="${esc(g.key)}">Not needed</button></div>`).join('')}${gaps.length > max ? `<p class="muted small">and ${gaps.length - max} more</p>` : ''}` : '<p class="muted">Every move of your opponents that you added has an answer.</p>'}
+      <h3 class="repHead">Stockfish's opinion</h3>${warn.map(k => { const p = r.pos[k], m = p.moves[p.play]; return `<div class="card repDecide">${this.c.miniBoard(p.fen, `data-key="${esc(k)}" role="button" tabindex="0" aria-label="Show on the board"`)}<div>${this.evHtml(m, p)}<div class="row"><button type="button" class="ghost small" data-keep="${esc(k)}">Keep my move</button></div></div></div>`; }).join('')}
+      ${this.checking ? `<div class="trainBar"><span class="t"><i style="width:${Math.round(100 * this.checking.done / this.checking.total)}%"></i></span><span class="small">${this.checking.done} of ${this.checking.total}</span><button type="button" class="ghost small" data-do="checkstop">Stop</button></div>`
+        : left ? `<p class="muted small">Stockfish can check ${left === 1 ? 'one move' : `${left} moves`} of yours for mistakes${left > 60 ? `, in about ${Math.ceil(left / 90)} minutes` : ''}. It only warns, nothing is changed.</p><button type="button" class="btn" data-do="check">Check my moves</button>`
+        : warn.length ? '' : '<p class="muted">No mistakes found in your moves.</p>'}`;
+  }
+  evHtml(m, p) { const { esc } = this.c, san = Object.keys(p.moves).find(s => p.moves[s] === m); return `<p class="warn small">Stockfish prefers <b>${esc(this.label(m.ev.best, p.fen))}</b>. After ${esc(this.label(san, p.fen))} you stand at ${fmtEval({ cp: m.ev.cp })}, about ${m.ev.lost}% fewer winning chances.</p>`; }
+  // One move after the other, quickly; the doubtful ones once more, slower. Goes on where it was stopped.
+  async checkMoves() {
+    const r = this.rep, keys = R.unchecked(r), run = this.checking = { done: 0, total: keys.length }, engine = this.c.getEngine();
+    this.engineOn = false; this.c.keepAwake(true); this.render();
+    const score = async (fen, ms) => {
+      const c = new Chess(fen); if (c.isCheckmate()) return { cp: 1000, best: '' };      // the reader's move gave mate
+      if (c.isGameOver()) return { cp: 0, best: '' };
+      const a = await engine.analyse(fen, { movetime: ms, multipv: 1 }); if (!a?.lines[0]) return null;
+      return { cp: R.scoreFor(r, a.lines[0]), best: a.lines[0].pv[0] };
+    };
+    try {
+      for (const k of keys) {
+        if (this.checking !== run) break;
+        const p = r.pos[k], san = p?.play, m = p?.moves[san]; if (!m) continue;
+        let ev = null;
+        for (const ms of [250, 1500]) {
+          const a = await score(p.fen, ms); if (!a) break;
+          const b = a.best === san ? a : await score(m.fen, ms); if (!b) break;
+          ev = { cp: b.cp, lost: a.best === san ? 0 : R.lostBy(a.cp, b.cp), best: a.best };
+          if (ev.lost < 7) break;
+        }
+        if (this.checking !== run || !ev) break;         // stopped, or the engine was needed elsewhere
+        m.ev = ev; run.done++;
+        if (run.done % 20 === 0) await this.save(r);
+        if (this.tab === 'decide' && this.rep === r && !this.train) this.renderPane();
+      }
+    } catch { this.c.toast('Stockfish could not start here.'); }
+    if (this.checking === run) this.checking = null;
+    this.c.keepAwake(false); await this.save(r);
+    if (this.rep === r && !this.train && !this.c.$('#rep').hidden) this.render();
+  }
+  stopCheck() { if (!this.checking) return; this.checking = null; this.c.getEngine().stop(); }
+  renderPane() {
+    const { $ } = this.c, pane = $('#repPane'), at = pane.scrollTop;
+    pane.innerHTML = this.tab === 'moves' ? this.movesHtml() : this.tab === 'lines' ? this.linesHtml() : this.tab === 'train' ? this.trainHtml() : this.todoHtml();
+    if (this.shown === this.tab) pane.scrollTop = at; this.shown = this.tab;
+  }
+
   analyse(b) {
     const { $, esc, getEngine } = this.c, out = $('#repOut');
     $('#repEngine').setAttribute('aria-pressed', String(this.engineOn)); out.hidden = !this.engineOn;
-    if (!this.engineOn) { if (this.ran) getEngine().stop(); this.ran = false; return; }
+    if (this.engineOn) this.stopCheck();
+    if (!this.engineOn) { if (this.ran && !this.checking) getEngine().stop(); this.ran = false; return; }
     this.ran = true;
     if (b.isGameOver()) { out.innerHTML = '<span class="muted">Game over</span>'; return; }
     const fen = this.fen; out.innerHTML = '<span class="muted">Stockfish is thinking…</span>';

@@ -79,7 +79,7 @@ function onBoardMove(orig, dest) {
 // ---------- repertoires ----------
 const reps = new RepView({
   S, $, esc, ls, toast, openDialog, closeDialog, getEngine, miniBoard, showView,
-  save: (...a) => platform.save(...a),
+  save: (...a) => platform.save(...a), keepAwake: on => platform.keepAwake(on),
   // a PGN file whose games go straight into a repertoire
   readGames: async f => {
     const title = f.name.replace(/\.(pgn|txt)$/i, ''), { book } = readPgn(decodePgn(new Uint8Array(await f.arrayBuffer())), title);
@@ -259,6 +259,7 @@ function showView(v) {
   if (v !== 'study') setReading(false);
   $('#library').hidden = v !== 'library'; $('#study').hidden = v !== 'study'; $('#rep').hidden = v !== 'rep';
   $('#settingsBtn').hidden = v === 'library';
+  if (v !== 'rep') reps.stopCheck();
   if (engine) engine.stop();
   if (v === 'study') { $('#bookTitle').textContent = S.rec?.title || ''; reps.mark(S.node); if (S.node) analyse(); }
   if (v === 'library') { picked = null; S.fromRep = false; reps.quit(); $('#bookTitle').textContent = ''; renderLibrary(); showNas(); }

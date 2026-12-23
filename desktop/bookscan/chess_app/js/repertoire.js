@@ -3,7 +3,10 @@
 //
 //   { id, name, color: 'white' | 'black', home, active, created, updated,
 //     chapters?: { [name]: { label?, off? } },
-//     roots: [fen], pos: { [posKey]: { fen, play?, open?, moves: { [san]: { fen, nags, src: [{ book, title, game, note }] } } } } }
+//     skip?: { [posKey]: 1 }                      gaps the reader does not want to fill
+//     roots: [fen], pos: { [posKey]: { fen, play?, open?, moves: { [san]: { fen, nags, src: [{ book, title, game, note }], ev? } } } } }
+//
+// ev: what Stockfish says of the reader's move: { cp: after it, from their side, lost: winning chances lost in %, best, keep? }
 //
 // play: the move the reader plays, where it is their turn; the other moves there are alternatives.
 // open: a move from another book that the reader still has to decide about.
@@ -118,6 +121,30 @@ export function reach(rep, all = false) {
   }
   return seen;
 }
+// Positions where the reader is to move and has no answer yet, shortest line first: [{ key, fen, root, sans }]
+export function gapsOf(rep) {
+  const out = [], seen = new Set(), todo = rep.roots.map(r => ({ root: r, fen: r, sans: [] }));
+  for (const x of todo) {
+    const key = posKey(x.fen); if (seen.has(key)) continue; seen.add(key);
+    const p = rep.pos[key];
+    if (!p) { if (x.sans.length && isMine(rep, x.fen) && !rep.skip?.[key]) out.push({ key, ...x }); continue; }
+    for (const san of answers(rep, p)) todo.push({ root: x.root, fen: p.moves[san].fen, sans: [...x.sans, san] });
+  }
+  return out;
+}
+export function skipGap(rep, key) { rep.skip = { ...rep.skip, [key]: 1 }; rep.updated = Date.now(); }
+
+// ---------- Stockfish's opinion of the reader's moves ----------
+const LOST = 10;        // from here on the move gets a warning
+// Winning chances in %, from a score in centipawns. line: { cp, mate } from White's side
+export const scoreFor = (rep, line) => (line.mate != null ? (line.mate > 0 ? 1000 : -1000) : Math.max(-1000, Math.min(1000, line.cp))) * (rep.color === 'white' ? 1 : -1);
+export const chances = cp => 100 / (1 + Math.exp(-.00368208 * cp));
+export const lostBy = (best, cp) => Math.max(0, Math.round(chances(best) - chances(cp)));
+// The reader's moves that come up and were not checked yet
+export const unchecked = rep => [...reach(rep)].filter(k => { const p = rep.pos[k]; return p?.play && isMine(rep, p.fen) && !p.moves[p.play].ev; });
+export const isWarning = m => !!m?.ev && m.ev.lost >= LOST && !m.ev.keep;
+export const warningsOf = rep => [...reach(rep)].filter(k => { const p = rep.pos[k]; return p?.play && isMine(rep, p.fen) && isWarning(p.moves[p.play]); });
+
 export const openKeys = rep => Object.keys(rep.pos).filter(k => rep.pos[k].open);
 export function statsOf(rep) {
   let mine = 0; for (const k of reach(rep)) if (rep.pos[k] && isMine(rep, rep.pos[k].fen)) mine++;
@@ -171,6 +198,7 @@ export function mergeRep(here, other) {
     q.play ||= p.play;
   }
   for (const r of b.roots) if (!out.roots.some(x => posKey(x) === posKey(r))) out.roots.push(r);
+  if (a.skip || b.skip) out.skip = { ...b.skip, ...a.skip };
   if (a.chapters || b.chapters) out.chapters = { ...b.chapters, ...a.chapters };
   out.home = here.home; out.active = here.active;
   return out;

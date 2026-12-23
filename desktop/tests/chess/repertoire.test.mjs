@@ -77,3 +77,18 @@ test('the same repertoire from two devices is joined', () => {
   const m = R.mergeRep(a, b); assert.ok(m.home); assert.equal(at(m, '1.e4 e5').play, 'Nc3'); assert.ok(at(m, '1.e4 e5').moves.Nf3); assert.ok(at(m, '1.e4').moves.c5);
   assert.ok(R.checkRep(m)); assert.ok(!R.checkRep({ ...m, pos: { x: {} } })); assert.ok(!R.checkRep(null));
 });
+test('gaps: positions without an answer, the shortest line first, until one is given or not wanted', () => {
+  const r = R.newRep('x', 'white', 'x'), { book } = readPgn('1. e4 e5 (1... c5) (1... e6 2. d4 d5) 2. Nf3 Nc6 *', 'x');
+  R.addNodes(r, R.nodesOf(r, 'games', { games: book.games }));
+  const g = R.gapsOf(r); assert.deepEqual(g.map(x => x.sans.join(' ')), ['e4 c5', 'e4 e5 Nf3 Nc6', 'e4 e6 d4 d5']);
+  R.addMove(r, g[0].fen, 'Nf3'); assert.equal(R.gapsOf(r).length, 2);
+  R.skipGap(r, g[1].key); assert.deepEqual(R.gapsOf(r).map(x => x.sans.length), [4]);
+});
+test('Stockfish warnings are about lost winning chances, seen from the reader', () => {
+  const r = R.newRep('x', 'black', 'x');
+  assert.equal(R.scoreFor(r, { cp: 50, mate: null }), -50); assert.equal(R.scoreFor(r, { mate: 3 }), -1000);
+  assert.ok(R.lostBy(0, -150) >= 10); assert.ok(R.lostBy(800, 650) < 10); assert.equal(R.lostBy(0, 20), 0);
+  R.addMove(r, r.roots[0], 'e4'); const k = Object.keys(r.pos)[0]; R.addMove(r, r.pos[k].moves.e4.fen, 'f6');
+  const [key] = R.unchecked(r), m = r.pos[key].moves.f6; m.ev = { cp: -150, lost: 13, best: 'e5' };
+  assert.deepEqual(R.warningsOf(r), [key]); assert.equal(R.unchecked(r).length, 0); m.ev.keep = 1; assert.equal(R.warningsOf(r).length, 0);
+});
