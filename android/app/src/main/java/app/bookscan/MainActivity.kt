@@ -49,7 +49,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -60,9 +59,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
@@ -89,12 +85,12 @@ private val DarkPalette = Palette(
 )
 
 val LocalPalette = staticCompositionLocalOf<Palette> { LightPalette }
-private val Paper @Composable get() = LocalPalette.current.paper
-private val CardBg @Composable get() = LocalPalette.current.card
-private val Ink @Composable get() = LocalPalette.current.ink
-private val Muted @Composable get() = LocalPalette.current.muted
-private val Line @Composable get() = LocalPalette.current.line
-private val Accent @Composable get() = LocalPalette.current.accent
+internal val Paper @Composable get() = LocalPalette.current.paper
+internal val CardBg @Composable get() = LocalPalette.current.card
+internal val Ink @Composable get() = LocalPalette.current.ink
+internal val Muted @Composable get() = LocalPalette.current.muted
+internal val Line @Composable get() = LocalPalette.current.line
+internal val Accent @Composable get() = LocalPalette.current.accent
 
 @Composable
 fun BookscanTheme(theme: String, content: @Composable () -> Unit) {
@@ -602,184 +598,4 @@ fun saveAllToDownloads(context: Context, book: Book, files: List<File>) {
         context.contentResolver.openOutputStream(uri)?.use { o -> f.inputStream().use { it.copyTo(o) } }
     }
     Toast.makeText(context, "Saved to Downloads/Bookscan", Toast.LENGTH_LONG).show()
-}
-
-// ------------------------------------------------------------------ Settings
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SettingsScreen(vm: BookViewModel) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val saved by vm.settings.collectAsStateWithLifecycle()
-    var url by remember(saved) { mutableStateOf(saved.serverUrl) }
-    var token by remember(saved) { mutableStateOf(saved.token) }
-    var away by remember(saved) { mutableStateOf(saved.awayUrl) }
-    var testResult by remember { mutableStateOf<String?>(null) }
-    var testing by remember { mutableStateOf(false) }
-
-    fun scanPairingCode() {
-        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-        GmsBarcodeScanning.getClient(context, options).startScan()
-            .addOnSuccessListener { code ->
-                if (!vm.pair(code.rawValue ?: "")) Toast.makeText(context, "That is not a Bookscan pairing code", Toast.LENGTH_LONG).show()
-                else Toast.makeText(context, "Paired with your server", Toast.LENGTH_SHORT).show()
-            }
-            .addOnFailureListener { Toast.makeText(context, "Scanner not available: ${it.message}", Toast.LENGTH_LONG).show() }
-    }
-
-    Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        TopAppBar(
-            title = { Text("Settings", fontWeight = FontWeight.Bold) },
-            navigationIcon = { IconButton({ vm.go(Screen.Library) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = Paper, titleContentColor = Ink, navigationIconContentColor = Ink),
-        )
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            SectionLabel("Appearance")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("system" to "Like the phone", "light" to "Light", "dark" to "Dark").forEach { (key, label) ->
-                    FilterChip(saved.theme == key, { vm.saveSettings(saved.copy(theme = key)) }, { Text(label) })
-                }
-            }
-
-            SectionLabel("Where to process books")
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardBg).border(1.dp, Line, RoundedCornerShape(14.dp))) {
-                ChoiceRow("On this phone", "Works anywhere, no setup. Slower for big books.", saved.processing == "phone") {
-                    vm.saveSettings(saved.copy(processing = "phone", reader = "ocr"))
-                }
-                HorizontalDivider(color = Line)
-                ChoiceRow("On my server", "Your computer or NAS does the work. Faster, and rebuilds tables.", saved.processing == "server") {
-                    vm.saveSettings(saved.copy(processing = "server"))
-                }
-            }
-
-            if (saved.processing == "server") {
-                Button(::scanPairingCode, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)) {
-                    Icon(Icons.Default.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("Scan pairing code")
-                }
-                Text("Or type them in. Both are shown when the server starts.", color = Muted, fontSize = 13.sp)
-                OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Server address") },
-                    placeholder = { Text("http://192.168.1.50:8765") }, singleLine = true)
-                OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("Token") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation())
-                OutlinedTextField(away, { away = it }, Modifier.fillMaxWidth(), label = { Text("Away address (optional)") },
-                    placeholder = { Text("http://100.x.y.z:18765") }, singleLine = true,
-                    supportingText = { Text("Used when the home address can't be reached, e.g. your NAS's Tailscale address. Same port.") })
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton({
-                        val s = saved.copy(serverUrl = url, token = token, awayUrl = away)
-                        vm.saveSettings(s)
-                        testing = true; testResult = null
-                        scope.launch { testResult = vm.testServer(Settings.load(context)); testing = false }
-                    }, Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(14.dp)) {
-                        Text(if (testing) "Testing…" else "Save and test", color = Ink)
-                    }
-                }
-                testResult?.let {
-                    Text(it, fontSize = 14.sp, color = if (it.startsWith("Connected")) LocalPalette.current.success else Accent)
-                }
-                Text("The phone must reach the server: same Wi-Fi at home, or a VPN such as Tailscale when you are away.",
-                    color = Muted, fontSize = 13.sp)
-            }
-            SectionLabel("Reading the words")
-            if (saved.processing != "server") Text("Claude reads pages on your server. Choosing Claude switches processing to \"On my server\".",
-                color = Muted, fontSize = 13.sp)
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardBg).border(1.dp, Line, RoundedCornerShape(14.dp))) {
-                ChoiceRow("Free OCR", "No cost. Expect some misread words on photos.", saved.reader == "ocr") {
-                    vm.saveSettings(saved.copy(reader = "ocr"))
-                }
-                HorizontalDivider(color = Line)
-                ChoiceRow("My Claude plan", "Claude reads each page with your Pro, Max or Ultra plan, no API key. " +
-                    "Runs Claude Code on the server: put your token from `claude setup-token` in CLAUDE_CODE_OAUTH_TOKEN.",
-                    saved.reader == "claude-code") {
-                    vm.saveSettings(saved.copy(reader = "claude-code", processing = "server"))
-                }
-                HorizontalDivider(color = Line)
-                ChoiceRow("Claude with an API key", "Same reading, billed per page to the server's ANTHROPIC_API_KEY.", saved.reader == "claude") {
-                    vm.saveSettings(saved.copy(reader = "claude", processing = "server"))
-                }
-            }
-            if (saved.reader != "ocr" && saved.processing == "server") {
-                var claudeMsg by remember(saved.reader) { mutableStateOf<String?>(null) }
-                var checking by remember { mutableStateOf(false) }
-                OutlinedButton({
-                    checking = true; claudeMsg = null
-                    scope.launch { claudeMsg = vm.checkServerClaude(saved); checking = false }
-                }, Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(14.dp), enabled = !checking) {
-                    Text(if (checking) "Checking… (up to a minute)" else "Check Claude on the server", color = Ink)
-                }
-                claudeMsg?.let {
-                    Text(it, fontSize = 14.sp, color = if (it.startsWith("✓")) LocalPalette.current.success else Accent)
-                }
-            }
-            SectionLabel("App updates")
-            UpdateSection(vm)
-            Spacer(Modifier.height(16.dp))
-        }
-    }
-}
-
-/** Shown on the library screen only while there is a new version to install. */
-@Composable
-fun UpdateBanner(vm: BookViewModel) {
-    val state by vm.update.collectAsStateWithLifecycle()
-    val s = state
-    if (s !is Updater.State.Available && s !is Updater.State.Downloading && s !is Updater.State.Installing) return
-    Row(Modifier.fillMaxWidth().padding(bottom = 16.dp).clip(RoundedCornerShape(14.dp)).background(CardBg)
-        .border(1.dp, Accent, RoundedCornerShape(14.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Default.SystemUpdate, null, tint = Accent)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text("New version available", fontWeight = FontWeight.SemiBold, color = Ink)
-            Text(when (s) {
-                is Updater.State.Available -> "Version ${s.release.versionName}"
-                is Updater.State.Downloading -> "Downloading… ${s.percent}%"
-                else -> "Installing…"
-            }, fontSize = 13.sp, color = Muted)
-        }
-        if (s is Updater.State.Available) Button({ vm.installUpdate(s.release) }, shape = RoundedCornerShape(12.dp)) { Text("Update") }
-    }
-}
-
-@Composable
-fun UpdateSection(vm: BookViewModel) {
-    val state by vm.update.collectAsStateWithLifecycle()
-    val s = state
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardBg).border(1.dp, Line, RoundedCornerShape(14.dp)).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Bookscan ${Updater.currentVersion}", fontWeight = FontWeight.SemiBold, color = Ink)
-        Text(when (s) {
-            Updater.State.Idle -> "Checks GitHub for a new version each time the app opens."
-            Updater.State.Checking -> "Checking for updates…"
-            Updater.State.UpToDate -> "You have the latest version."
-            is Updater.State.Available -> "Version ${s.release.versionName} is available."
-            is Updater.State.Downloading -> "Downloading version ${s.release.versionName}… ${s.percent}%"
-            Updater.State.Installing -> "Installing…"
-            is Updater.State.Failed -> s.message
-        }, fontSize = 13.sp, color = if (s is Updater.State.Failed) Accent else Muted)
-        when (s) {
-            is Updater.State.Available -> Button({ vm.installUpdate(s.release) }, Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(14.dp)) { Text("Update now") }
-            Updater.State.Checking, is Updater.State.Downloading, Updater.State.Installing -> {}
-            else -> OutlinedButton(vm::checkForUpdate, Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(14.dp)) {
-                Text("Check for updates", color = Ink)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SectionLabel(text: String) {
-    Text(text.uppercase(), color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp,
-        modifier = Modifier.padding(top = 10.dp))
-}
-
-@Composable
-private fun ChoiceRow(title: String, sub: String, selected: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(selected, onClick)
-        Column(Modifier.padding(start = 8.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold, color = Ink)
-            Text(sub, fontSize = 13.sp, color = Muted)
-        }
-    }
 }

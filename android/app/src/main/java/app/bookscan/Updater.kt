@@ -123,8 +123,36 @@ object Updater {
             }
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
             val pi = PendingIntent.getBroadcast(context, id, Intent(context, UpdateReceiver::class.java), flags)
+            markUpdateStarted(context, true)
             session.commit(pi.intentSender)
         }
+    }
+
+    // Android closes the app to replace it, then tells the new version (MY_PACKAGE_REPLACED). Since
+    // Android 10 an app may only open itself from there if it can display over other apps.
+
+    fun canReopen(context: Context) =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || AndroidSettings.canDrawOverlays(context)
+
+    fun askToAllowReopen(context: Context) {
+        val page = Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+        context.startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun prefs(context: Context) = context.getSharedPreferences("updater", Context.MODE_PRIVATE)
+
+    /** Remembered on disk, and at once: the process ends as soon as the install goes through. */
+    private fun markUpdateStarted(context: Context, started: Boolean) {
+        prefs(context).edit().putBoolean("startedHere", started).commit()
+    }
+
+    /** Opens the new version, but only after an update that was started from inside the app. */
+    internal fun onReplaced(context: Context) {
+        val startedHere = prefs(context).getBoolean("startedHere", false)
+        markUpdateStarted(context, false)
+        if (!startedHere || !Settings.load(context).reopenAfterUpdate || !canReopen(context)) return
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+        context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun open(url: String): HttpURLConnection {
@@ -137,7 +165,10 @@ object Updater {
     }
 
     internal fun onInstallResult(context: Context, intent: Intent) {
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (status != PackageInstaller.STATUS_PENDING_USER_ACTION && status != PackageInstaller.STATUS_SUCCESS)
+            markUpdateStarted(context, false)
+        when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
@@ -156,4 +187,11 @@ object Updater {
 
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = Updater.onInstallResult(context, intent)
+}
+
+/** Runs in the new version, right after it replaced the old one. */
+class ReplacedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) Updater.onReplaced(context)
+    }
 }
