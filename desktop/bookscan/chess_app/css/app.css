@@ -370,3 +370,11 @@ label.check input{width:20px;height:20px;flex:none}
 .repGame .ghost{flex:none}#repPane h4{margin:12px 0 2px}#repPane label.btn{margin-top:8px}
 #nasForm{display:flex;flex-direction:column;gap:8px}#nasForm[hidden]{display:none}
 #updHead{flex:none;min-height:40px;padding:4px 14px}
+
+/* the tutorial (help.js) */
+#helpBtn{font-size:20px}
+.help{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:var(--bg);color:var(--ink)}
+.help[open]{display:flex;flex-direction:column}
+.helpTop{display:flex;align-items:center;justify-content:space-between;padding:6px 8px 6px 16px;background:#2a211b;color:#f8f1e8}
+.helpTop .ghost{color:inherit;background:none;border-color:#6b5a4c}
+.help iframe{flex:1;border:0;width:100%}

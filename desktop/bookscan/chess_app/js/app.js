@@ -16,6 +16,7 @@ import { splitPgn, readPgn, decodePgn, looksLikePgn, MAX_GAMES } from './pgn.js'
 import { batches, tidyBatches } from './tidy.js';
 import { listFiles, readFile, titleOf as fileTitle, isSame, MAX_SIZE } from './collection.js';
 import { RepView } from './repview.js';
+import { openHelp, closeHelp } from './help.js';
 import { FIELDS, ALL, checkShelf, allBooks, shownTitle, arrange, dayName, nasId } from './shelf.js';
 
 {
@@ -293,6 +294,7 @@ function showView(v) {
 $('#homeBtn').onclick = () => showView('library');
 // The phone's Back button: true if there was something to go back from in here
 self.bookscanBack = () => {
+  if (closeHelp()) return true;
   if (!$('#overlay').hidden) { if ($('#overlay').dataset.closable) closeDialog(); return true; }
   if (picked) { picked = null; renderShelf(true); return true; }
   if (closeReading()) return true;
@@ -561,6 +563,11 @@ if (platform.app) {
   $('#aboutText').textContent = `${app.name} ${app.version}. Everything works offline, and your books stay on this phone.`;
   $('#aboutSource').textContent = app.source;
   $('#shareApp').onclick = () => app.share();
+  $('#helpBtn').hidden = $('#tutorialBtn').hidden = false;
+  $('#tutorialBtn').onclick = () => openHelp('start');
+  $('#helpBtn').onclick = () => openHelp(!$('#rep').hidden ? (reps.train || reps.tab === 'train' ? 'train' : 'look')
+    : $('#study').hidden ? (items.length ? 'library' : 'start')
+    : S.tab === 'moves' ? 'moves' : S.tab === 'train' ? 'exercises' : S.engineOn ? 'engine' : 'read');
   // Optional: a Bookscan server, for its PGN folder and to keep repertoires in step with other devices
   $('#nas').hidden = false; $('#nasForm').hidden = !!app.nas; $('#nasOff').hidden = !app.nas;
   $('#nas summary').textContent = app.nas ? 'Your NAS is connected' : 'Connect your NAS';
