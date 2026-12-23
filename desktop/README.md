@@ -140,6 +140,10 @@ New moves (10 a day, you can change it) are shown first and asked for later in t
 [FSRS](https://github.com/open-spaced-repetition/ts-fsrs). Under **Train** in a repertoire are its chapters, named after
 their opening, with your progress; untick one to leave it out.
 
+With a server, repertoires and training records stay in step between the phone, the desktop and the Chess Books app: they are
+compared each time the chess library is shown, and changes made in two places are merged. The server keeps them in
+`~/.bookscan/repertoires` (in Docker: the `/data` volume). Without a connection everything works on, and catches up later.
+
 **Chess board** on the first screen opens the same view without a scanned book, for your own PGN files
 (up to 1000 games each), EPUBs and PDFs. Games, variations, comments, `!`/`?` marks and start positions are kept.
 

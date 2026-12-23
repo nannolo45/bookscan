@@ -53,8 +53,13 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
     } catch (e: IOException) {
         if (e.message?.contains("answered 404") != true) throw e
         throw IOException(if (pathAndQuery.startsWith("/api/pgns/file")) "This file is no longer in the PGN folder."
+            else if (pathAndQuery == "/api/repertoires") "Your server is too old to keep repertoires. Recreate its container to update it."
+            else if (pathAndQuery.startsWith("/api/repertoires")) "The server does not have this any more."
             else "Your server is too old for PGN folders. Recreate its container to update it.")
     }
+
+    /** Chess repertoires the server keeps for all devices (js/sync.js in the board view). */
+    fun put(path: String, json: String): String = request("PUT", path, json.toByteArray(), "application/json", timeout = 60_000).decodeToString()
 
     /** Claude on the server restores the layout of some PGN comments. Both sides are JSON, see /api/tidy. */
     suspend fun tidy(json: String): String = withContext(Dispatchers.IO) {

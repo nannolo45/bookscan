@@ -8,6 +8,8 @@
 //   platform.source                      where listFiles() (collection.js) finds PGN files: { where: 'your NAS', tag: 'NAS',
 //                                        away: a server that can be unreachable?, choose(): pick another folder }, or null
 //   platform.app                         { name, version, page, source, share(), check(), install() } of an app of its own, or null
+//                                        in the chess app also nas (its address, if connected), connect(url, token), disconnect()
+//   platform.sync                        { list(), get(id), put(id, data) }: repertoires on a server (sync.js), or null
 //   platform.keepAwake(on)               the screen stays on during long work
 //   platform.readDiagram(blob)           -> Promise<{fen, flipped, sideToMove}>  or null if unavailable
 //   platform.tidy([{id, text, after, fen}]) -> Promise<[{id, text}]>  comments with their layout cleaned up, or null
@@ -48,6 +50,7 @@ export const platform = {
   saveStream: cfg.saveStream || anchorStream,
   source: cfg.source || null,
   app: cfg.app || null,
+  sync: cfg.sync || null,
   keepAwake: cfg.keepAwake || (() => { }),
   readDiagram: cfg.readDiagram || null,
   tidy: cfg.tidy || null,

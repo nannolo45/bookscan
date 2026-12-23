@@ -145,7 +145,7 @@ fun App(vm: BookViewModel = viewModel()) {
             is Screen.Pages -> vm.book(s.bookId)?.let { PagesScreen(vm, it) }
             is Screen.Digitizing -> DigitizeScreen(vm)
             is Screen.Result -> vm.book(s.bookId)?.let { ResultScreen(vm, it) }
-            is Screen.Board -> BoardScreen(s.bookId?.let { vm.book(it) }, vm.pgnTidier(), vm.pgnFolder()) { vm.go(s.bookId?.let { Screen.Result(it) } ?: Screen.Library) }
+            is Screen.Board -> BoardScreen(s.bookId?.let { vm.book(it) }, vm.pgnTidier(), vm.pgnFolder(), vm.repertoires()) { vm.go(s.bookId?.let { Screen.Result(it) } ?: Screen.Library) }
             Screen.Settings -> SettingsScreen(vm)
         }
     }

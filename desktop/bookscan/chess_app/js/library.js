@@ -75,12 +75,12 @@ export async function importLibrary(zip, onProgress = () => { }, shelf = null) {
     const rep = JSON.parse(await zip.text(path)); if (!checkRep(rep)) continue;
     // the main repertoire of this device stays the main one
     if (!here.has(rep.id) && [...here.values()].some(r => r.color === rep.color)) rep.home = rep.active = false;
-    const joined = mergeRep(here.get(rep.id), rep); here.set(rep.id, joined); await store.saveRep(joined); reps++;
+    const joined = mergeRep(here.get(rep.id), rep); joined.updated = Date.now(); here.set(rep.id, joined); await store.saveRep(joined); reps++;
   }
   const trained = new Map((await store.trainings()).map(r => [r.id, r]));
   for (const path of manifest.training || []) {
     const rec = JSON.parse(await zip.text(path));
-    if (checkRecord(rec) && here.has(rec.id)) await store.saveTraining(mergeRecord(trained.get(rec.id), rec));
+    if (checkRecord(rec) && here.has(rec.id)) await store.saveTraining({ ...mergeRecord(trained.get(rec.id), rec), updated: Date.now() });
   }
   return { books: done, repertoires: reps, shelf: manifest.shelf ? mergeShelf(shelf, manifest.shelf) : shelf };
 }

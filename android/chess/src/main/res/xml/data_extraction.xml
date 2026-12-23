@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The token of the reader's server stays out of cloud backups. (Android 12 and newer) -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="nas.xml" />
+    </cloud-backup>
+</data-extraction-rules>

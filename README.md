@@ -47,6 +47,8 @@ same way as Bookscan.
   Open that .zip in Chess Books to have it all there. A .zip with just PGN files works too.
 * **Your repertoires** collects the openings you play from your books, for White and for Black, and saves them as PGN. **Train today's moves**
   asks for the ones that are due.
+* Optional: **Connect your NAS** (or scan the QR code of your Bookscan server) to open its PGN folder, and to keep repertoires
+  and training in step between devices.
 
 Scanning paper books stays in Bookscan. Both apps use the same board (`desktop/bookscan/chess_app`).
 
