@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -34,6 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * The board view (desktop/bookscan/chess_app, packed into the APK) in a WebView.
  * It runs on the phone alone: the page, Stockfish and the books are all served from local files, under
  * an address of their own, so the page can keep its library and start the engine's worker.
+ * [onCrash]: the page is dead, and its view has to be replaced.
  */
 @SuppressLint("SetJavaScriptEnabled")
 fun boardPage(
@@ -41,6 +43,7 @@ fun boardPage(
     query: Map<String, String>,
     pgns: (Uri) -> ByteArray,
     paths: Map<String, WebViewAssetLoader.PathHandler> = emptyMap(),
+    onCrash: () -> Unit,
     pickFiles: (ValueCallback<Array<Uri>>) -> Unit,
 ): WebView {
     val loader = WebViewAssetLoader.Builder().addPathHandler("/chess/", WebViewAssetLoader.AssetsPathHandler(context))
@@ -59,6 +62,8 @@ fun boardPage(
             // The page only ever shows its own files.
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                 request.url.host != WebViewAssetLoader.DEFAULT_DOMAIN
+            // Android ends the page's process when memory runs out. Unanswered, the whole app would close with it.
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { onCrash(); return true }
         }
         webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {

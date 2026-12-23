@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -60,7 +61,7 @@ class MainActivity : ComponentActivity() {
         if (state == null) receive(intent)
         val query = mapOf("theme" to if (dark) "dark" else "light")
         val files = StreamPathHandler { n -> synchronized(incoming) { incoming.getOrNull(n.toInt()) }?.let { contentResolver.openInputStream(it.uri) } }
-        page = boardPage(this, query, folder::answer, mapOf("/incoming/" to files)) { callback ->
+        page = boardPage(this, query, folder::answer, mapOf("/incoming/" to files), onCrash = ::reopen) { callback ->
             pick?.onReceiveValue(null)
             pick = callback
             picker.launch(arrayOf("*/*"))  // Android has no agreed type for .pgn files
@@ -100,6 +101,14 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         page.destroy()
         super.onDestroy()
+    }
+
+    /** The page died: start it afresh, unless it keeps dying. */
+    private fun reopen() {
+        val now = SystemClock.elapsedRealtime()
+        crashes.removeAll { now - it > 120_000 }
+        crashes.add(now)
+        if (crashes.size > 3) finish() else recreate()
     }
 
     private fun js(code: String) = page.evaluateJavascript(code, null)
@@ -177,4 +186,6 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share Chess Books"))
         }
     }
+
+    private companion object { val crashes = ArrayList<Long>() }
 }

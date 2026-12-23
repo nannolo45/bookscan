@@ -54,7 +54,7 @@ fun BoardScreen(book: Book?, tidy: (suspend (String) -> String)?, pgns: ((String
                 if (tidy != null) put("claude", "1")
             }
             val books = WebViewAssetLoader.InternalStoragePathHandler(ctx, File(ctx.filesDir, "books"))
-            boardPage(ctx, query, { fromServer(it, pgns) }, mapOf("/book/" to books)) { callback ->
+            boardPage(ctx, query, { fromServer(it, pgns) }, mapOf("/book/" to books), onCrash = onClose) { callback ->
                 pick?.onReceiveValue(null)
                 pick = callback
                 picker.launch(arrayOf("*/*"))  // Android has no agreed type for .pgn files
