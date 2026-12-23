@@ -119,6 +119,8 @@ with its filters as a view; folders and views stay on the device and go along in
 folder to the server as a volume in `docker-compose.yml` (`- /volume1/Chess:/pgn:ro`) and recreate the container.
 New files show up by themselves; a file you opened stays on the device, so it also opens without the NAS.
 
+The arrows above the text open a large reading view; a tapped move then shows a small board under the text.
+
 Side lines written inside a PGN's comments are clickable too, and exported online courses get their chapters,
 headings and paragraphs back. **Let Claude tidy the text** goes further: Claude restores the layout of the comments
 (it needs a Claude reader; the moves and words are checked to be unchanged, and the answers are kept in

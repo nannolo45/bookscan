@@ -1,7 +1,7 @@
 // The library as one list: books on this device and PGN files on the NAS, wherever they lie there.
 // The reader's own folders, saved views and order are kept here, apart from the books themselves.
 import { commentKey } from './comments.js';
-import { titleOf } from './collection.js';
+import { titleOf, cleanTitle } from './collection.js';
 
 const TYPES = { pgn: 'PGN', epub: 'EPUB', pdf: 'PDF', scan: 'Scanned book', text: 'Text' };
 // what can be sorted by, and the direction that is the usual one
@@ -37,11 +37,13 @@ export function mergeShelf(here, other) {
   return a;
 }
 
+// a PGN opened from a file has the file's name as its title
+export const shownTitle = b => (b.kind === 'pgn' && cleanTitle(b.title)) || b.title;
 export const nasId = path => 'nas-' + commentKey(path);
 export function allBooks(books, files) {
   const left = new Map(books.map(b => [b.id, b])), out = [];
   const item = (b, f) => ({
-    id: b?.id || nasId(f.path), title: b?.title || titleOf(f.path), author: b?.author || '', type: b ? TYPES[b.kind] || 'Text' : 'PGN',
+    id: b?.id || nasId(f.path), title: b ? shownTitle(b) : titleOf(f.path), author: b?.author || '', type: b ? TYPES[b.kind] || 'Text' : 'PGN',
     added: f ? (f.added || f.changed) * 1000 : b.added, opened: b?.opened || 0, size: f?.size || b?.nas?.size || 0,
     place: (f || b.nas)?.path?.split('/').slice(0, -1).join(' › ') || '', book: b, file: f
   });

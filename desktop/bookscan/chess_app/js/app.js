@@ -13,7 +13,7 @@ import { commentKey } from './comments.js';
 import { readPgn, decodePgn, looksLikePgn, MAX_GAMES } from './pgn.js';
 import { batches, tidyBatches } from './tidy.js';
 import { listFiles, readFile, titleOf as fileTitle, isSame, MAX_SIZE } from './collection.js';
-import { FIELDS, ALL, checkShelf, allBooks, arrange, dayName, nasId } from './shelf.js';
+import { FIELDS, ALL, checkShelf, allBooks, shownTitle, arrange, dayName, nasId } from './shelf.js';
 
 {
 const $ = s => document.querySelector(s);
@@ -231,6 +231,7 @@ $('#sortBtn').onclick = () => {
 
 function showView(v) {
   document.body.classList.toggle('studying', v === 'study');
+  if (v !== 'study') setReading(false);
   $('#library').hidden = v !== 'library'; $('#study').hidden = v !== 'study';
   $('#settingsBtn').hidden = v !== 'study';
   if (v === 'library') { picked = null; $('#bookTitle').textContent = ''; if (engine) engine.stop(); renderLibrary(); showNas(); }
@@ -241,6 +242,7 @@ $('#homeBtn').onclick = () => showView('library');
 self.bookscanBack = () => {
   if (!$('#overlay').hidden) { if ($('#overlay').dataset.closable) closeDialog(); return true; }
   if (picked) { picked = null; renderShelf(true); return true; }
+  if (closeReading()) return true;
   if ($('#study').hidden || new URLSearchParams(location.search).get('lesson')) return false;
   showView('library'); return true;
 };
@@ -449,7 +451,7 @@ async function openBook(id, rec, P) {
   S.sections = buildSections(rec.blocks, rec.kind === 'pgn');
   rec.opened = Date.now();
   store.putMeta((({ blocks, pdfData, pgn, tidy, ...m }) => ({ ...m, blockCount: blocks.length }))(rec)).catch(() => { });
-  $('#bookTitle').textContent = rec.title;
+  $('#bookTitle').textContent = shownTitle(rec);
   $('#pageBtn').hidden = rec.kind !== 'pdf' && !rec.pages;
   showView('study');
   const st = S.P; $('#quality').textContent = `${st.games.length} games · ${st.linked} moves${st.unlinked ? ` · ${st.unlinked} unplaced` : ''}`;
@@ -585,7 +587,7 @@ $('#text').addEventListener('click', async e => {
   const mv = e.target.closest('.mv[data-n]');
   if (mv) {
     const g = S.P.games[+mv.dataset.g]; const n = g?.byId.get(+mv.dataset.n); if (!n) return;
-    goTo(g, n, { follow: false });
+    goTo(g, n, { follow: false }); peek(mv);
     if (mv.dataset.threat) { const th = JSON.parse(mv.dataset.threat); cg.setAutoShapes(th.map(([o, d], i) => ({ orig: o, dest: d, brush: i ? 'paleRed' : 'red' }))); setStatus(`Idea: <b>${esc(mv.textContent)}</b> (a threat, not a move played)`); }
     return;
   }
@@ -593,6 +595,7 @@ $('#text').addEventListener('click', async e => {
   if (mini) {
     if (mini.dataset.n) { const g = S.P.games[+mini.dataset.g]; goTo(g, g.byId.get(+mini.dataset.n), { follow: false }); }
     else loosePosition(mini.dataset.fen);
+    peek(mini);
     return;
   }
   const sf = e.target.closest('[data-setfen]'); if (sf) { setFenDialog(+sf.dataset.setfen); return; }
@@ -606,6 +609,38 @@ $('#secSel').onclick = () => {
 };
 $('#secPrev').onclick = $('#secStepPrev').onclick = () => toSection(S.sec - 1);
 $('#secNext').onclick = $('#secStepNext').onclick = () => toSection(S.sec + 1);
+
+// ---------- reading view ----------
+// The text fills the window. A tapped move brings up a small board under it, until that is closed.
+const reading = () => document.body.classList.contains('reading');
+function setReading(on) {
+  if (on === reading()) return;
+  // the line at the top stays at the top, though every line breaks elsewhere
+  const pane = $('#pane-book'), top = () => pane.getBoundingClientRect().top + 60;
+  const at = [...document.querySelectorAll('#text [data-b]')].find(e => e.getBoundingClientRect().bottom > top());
+  const r = at?.getBoundingClientRect(), part = r ? Math.max(0, (top() - r.top) / r.height) : 0, start = pane.scrollTop < 10;
+  document.body.classList.toggle('reading', on); document.body.classList.remove('peek');
+  $('#readBtn').setAttribute('aria-pressed', String(on));
+  const name = on ? 'Back to the board' : 'Large reading view'; $('#readBtn').title = name; $('#readBtn').setAttribute('aria-label', name);
+  if (start) pane.scrollTop = 0; else if (at) { const n = at.getBoundingClientRect(); pane.scrollTop += n.top + part * n.height - top(); }
+}
+function peek(el) {
+  if (!reading()) return;
+  document.body.classList.add('peek');
+  const pane = $('#pane-book'), p = pane.getBoundingClientRect(), r = el.getBoundingClientRect();
+  if (r.bottom > p.bottom - 24) pane.scrollTop += r.bottom - p.bottom + p.height / 3;
+}
+function closeReading() {
+  if (document.body.classList.contains('peek')) document.body.classList.remove('peek');
+  else if (reading()) setReading(false); else return false;
+  return true;
+}
+const setSize = n => { const v = Math.min(30, Math.max(15, n)); ls.set('textSize', v); $('#text').style.setProperty('--size', v + 'px'); };
+setSize(+ls.get('textSize', 19) || 19);
+$('#textSize').onclick = e => { const b = e.target.closest('[data-size]'); if (b) setSize(ls.get('textSize', 19) + 1.5 * b.dataset.size); };
+$('#readBtn').onclick = () => setReading(!reading());
+$('#peekClose').onclick = () => document.body.classList.remove('peek');
+addEventListener('keydown', e => { if (e.key === 'Escape' && $('#overlay').hidden) closeReading(); });
 
 function loosePosition(fen) {
   const root = { id: 1, parent: null, san: null, fen, ply: 0, nags: [], comment: '', kids: [], refs: [] };

@@ -13,5 +13,7 @@ async function get(url) {
 export const listFiles = fresh => get('/api/pgns' + (fresh ? '?fresh=1' : '')).then(r => r.json());
 export const readFile = path => get('/api/pgns/file?path=' + encodeURIComponent(path)).then(async r => new Uint8Array(await r.arrayBuffer()));
 
-export const titleOf = path => path.split('/').pop().replace(/\.pgn$/i, '').replace(/_+/g, ' ').trim() || path;
+// file names can't hold a colon: "The Fundamentals 1_ Build up" was "The Fundamentals 1: Build up"
+export const cleanTitle = name => name.replace(/([^\s_])_ +(?=\S)/g, '$1: ').replace(/_+/g, ' ').replace(/ {2,}/g, ' ').trim();
+export const titleOf = path => cleanTitle(path.split('/').pop().replace(/\.pgn$/i, '')) || path;
 export const isSame = (rec, file) => rec?.nas && rec.nas.size === file.size && rec.nas.changed === file.changed;
