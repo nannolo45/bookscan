@@ -19,11 +19,13 @@ const srv=http.createServer((q,r)=>{const u=new URL(q.url,'http://x');
 (async()=>{
  await new Promise(r=>srv.listen(0,r));const base='http://localhost:'+srv.address().port+'/?theme=light';
  const b=await chromium.launch();const ctx=await b.newContext({viewport:{width:412,height:860},deviceScaleFactor:2,hasTouch:true,isMobile:true,locale:'en-GB'});
- await ctx.addInitScript(()=>{
+ await ctx.addInitScript(process_version=>{
   self.BookscanHost={keepAwake(){},saveStart:()=>1,saveChunk:()=>'',saveEnd:()=>'',downloadName:()=>'',openDownloads(){},shareDownload(){}};
   self.BookscanSync={put(){}};
-  self.ChessApp={info:()=>JSON.stringify({name:'Chess Books',version:'0.1.66',nas:null,source:'github.com/nannolo45/bookscan'}),hasIncoming:()=>false,incoming:()=>'[]',pairingLink:()=>null,connect(){},disconnect(){},chooseFolder(){},check(){},updateState(){},install(){},share(){}};
- });
+  // the phone's own Stockfish, played by the one in the page: only then the settings show cores and memory
+  let w;self.BookscanEngine={about:()=>'{"there":true,"cores":8,"memory":8000}',send:l=>w.postMessage(l),start(run){w=new Worker('engine/stockfish-18-lite-single.js');w.onmessage=e=>bookscanEngine(run,[String(e.data)]);setTimeout(()=>bookscanEngine(run,[],'started'))}};
+  self.ChessApp={info:()=>JSON.stringify({name:'Chess Books',version:process_version,nas:null,source:'github.com/nannolo45/bookscan'}),hasIncoming:()=>false,incoming:()=>'[]',pairingLink:()=>null,connect(){},disconnect(){},chooseFolder(){},check(){},updateState(){},install(){},share(){}};
+ },process.argv[3]||'0.1.72');
  const p=await ctx.newPage();p.setDefaultTimeout(6000);p.on('pageerror',e=>console.log('PAGEERR',e.message));
  const data=fs.existsSync(HERE+'/marks.json')?JSON.parse(fs.readFileSync(HERE+'/marks.json')):{};
  const wait=ms=>p.waitForTimeout(ms);
