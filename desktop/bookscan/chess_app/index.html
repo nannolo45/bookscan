@@ -88,6 +88,7 @@
         <button type="button" data-nav="next" aria-label="Next move">▶</button>
         <button type="button" data-nav="end" aria-label="End of line">⏭</button>
         <button type="button" data-nav="flip" aria-label="Flip board">⇅</button>
+        <button type="button" id="peekClose" aria-label="Hide the board">✕</button>
         <button type="button" id="engineBtn" class="toggle" aria-pressed="false">Engine</button>
       </div>
       <div id="status" class="status"></div>
@@ -105,6 +106,8 @@
           <button id="secStepPrev" class="step" type="button" aria-label="Previous section">‹</button>
           <button id="secSel" class="contents" type="button" aria-haspopup="dialog"></button>
           <button id="secStepNext" class="step" type="button" aria-label="Next section">›</button>
+          <span id="textSize" class="textSize"><button type="button" data-size="-1" aria-label="Smaller text">A−</button><button type="button" data-size="1" aria-label="Larger text">A+</button></span>
+          <button id="readBtn" class="step" type="button" aria-pressed="false" aria-label="Large reading view" title="Large reading view"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="grow" d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/><path class="shrink" d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"/></svg></button>
           <span id="quality" class="chip"></span>
           <button id="pageBtn" class="ghost small" type="button" hidden>Original page</button>
         </div>

@@ -39,3 +39,8 @@ test('a saved shelf is repaired, an imported one is joined', () => {
   const m = mergeShelf({ folders: [{ id: 'a', name: 'Endings' }], in: { x: ['a'] } }, { folders: [{ id: 'b', name: 'Endings' }, { id: 'c', name: 'New' }], in: { x: ['c'], y: ['b'] }, views: [{ id: 'v', name: 'V', folder: 'b' }] });
   assert.deepEqual(m.folders.map(f => f.id), ['a', 'c']); assert.deepEqual(m.in, { x: ['a', 'c'], y: ['a'] }); assert.equal(m.views[0].folder, 'a');
 });
+test('a file name reads as a title', () => {
+  assert.equal(titleOf('a/The Fundamentals 1_ Build Up Your Chess.pgn'), 'The Fundamentals 1: Build Up Your Chess');
+  assert.equal(titleOf('My_Best_Games_.pgn'), 'My Best Games');
+  assert.equal(allBooks([{ id: 'x', kind: 'pgn', title: 'One_ Two', added: 1 }], [])[0].title, 'One: Two');
+});

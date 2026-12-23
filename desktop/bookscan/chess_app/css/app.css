@@ -191,8 +191,8 @@ figure.doubt .mini{outline:2px dashed var(--warn);outline-offset:2px}
 .booktext p.var,.booktext p.li{margin-left:14px;padding-left:12px;border-left:2px solid var(--line)}
 .booktext p.quote{margin:1em 0;padding:4px 0 4px 16px;border-left:3px solid var(--accent);font-style:italic}
 .booktext .mv:not(.ml):not(.bad):not(.threat):not(.on){color:var(--accent)}
-.check{display:flex;gap:10px;align-items:center;margin-top:14px;min-height:44px;cursor:pointer}
-.check input{width:20px;height:20px;flex:none}
+label.check{display:flex;gap:10px;align-items:center;margin-top:14px;min-height:44px;cursor:pointer}
+label.check input{width:20px;height:20px;flex:none}
 
 /* the library */
 .shelfHead{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:18px 0 12px}
@@ -234,7 +234,7 @@ figure.doubt .mini{outline:2px dashed var(--warn);outline-offset:2px}
 .more[open]{padding-bottom:16px}
 #dialog:focus{outline:none}
 #nameForm,#inForm{display:flex;flex-direction:column;gap:12px}
-#inForm .check{margin:0}
+#inForm label.check{margin:0}
 .steps{display:flex;flex-direction:column;gap:12px}
 .sortStep{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:6px;align-items:center}
 .sortStep>span{grid-column:1/-1;font-size:14px;margin-bottom:-4px}
@@ -265,3 +265,36 @@ figure.doubt .mini{outline:2px dashed var(--warn);outline-offset:2px}
 #board coords coord{flex:1 1 0;display:grid;place-items:center;transform:none;color:var(--muted)!important}
 #board coords.ranks{left:-15px;top:0;width:13px;height:100%}
 #board coords.files{left:0;bottom:-15px;width:100%;height:13px;text-transform:none}
+
+/* Large reading view: only the text, and a small board once a move is tapped */
+.textSize,#peekClose,#readBtn .shrink,.reading #readBtn .grow{display:none}
+.reading #readBtn .shrink{display:inline}
+#readBtn{display:grid;place-items:center}
+.reading{overflow:hidden}
+.reading #study{position:fixed;inset:0;z-index:30;height:auto;display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0;background:var(--bg)}
+.reading .sideCol{order:1;flex:1;min-height:0;border:0;border-radius:0}
+.reading .tabs,.reading #quality,.reading .secBar [id^=secStep],.reading .evalBar,.reading .engineOut,.reading .alsoIn,.reading #engineBtn{display:none}
+.reading .pane{flex:1;min-height:0;max-height:none;padding:12px 20px 40px}
+.reading #pane-book>*{max-width:42rem;margin-left:auto;margin-right:auto}
+.reading .textSize{display:flex;gap:6px}
+.textSize button{width:42px;height:42px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-weight:600;cursor:pointer}
+.reading .booktext{font-size:var(--size);line-height:1.7}
+.reading .booktext p.line{font-size:1.05em}
+.reading .booktext p{margin-bottom:1em}
+.reading .boardCol{display:none}
+.reading.peek .boardCol{order:2;position:static;flex:none;width:auto;display:grid;--b:min(56vw,34vh);--b:min(56vw,34dvh);grid-template-columns:var(--b) minmax(0,15rem);grid-template-rows:auto 1fr;justify-content:center;gap:8px 14px;padding:10px 12px 8px;border-top:1px solid var(--line);background:var(--panel)}
+.reading.peek .boardRow{grid-row:1/3}
+.reading.peek .boardBox{flex:none;width:var(--b);max-width:none}
+.reading.peek [data-nav=prev],.reading.peek [data-nav=next]{order:-1}
+.reading.peek .controls{display:grid;grid-template-columns:1fr 1fr;gap:6px;align-content:start}
+.reading.peek .controls button{min-width:0;background:var(--bg)}
+.reading.peek #peekClose{display:block}
+.reading.peek .status{display:block;font-size:13px;white-space:normal;overflow:hidden}
+@media (max-height:560px) and (orientation:landscape){
+  .reading #study{flex-direction:row}
+  .reading.peek .boardCol{--b:min(42vw,calc(100vh - 80px));grid-template-columns:var(--b);grid-template-rows:auto auto;align-content:start;border-top:0;border-left:1px solid var(--line)}
+  .reading.peek .boardRow{grid-row:auto}
+  .reading.peek .controls{grid-template-columns:repeat(6,1fr)}
+  .reading.peek .controls button{order:0}
+  .reading.peek .status{display:none}
+}
