@@ -1,7 +1,7 @@
 // PGN files -> the same games and clickable text as a book.
 // A PGN says exactly which move belongs to which line, so nothing is guessed here (compare parser.js).
 import { Chess } from '../lib/chess.js';
-import { START, mkNode, newGame, startIds, indexBook, mainline } from './parser.js';
+import { START, mkNode, newGame, startIds, indexBook, mainline, NAG_TEXT } from './parser.js';
 
 export const MAX_GAMES = 1000;      // a file with a whole database would take minutes to open
 const RESULT = /^(?:1-0|0-1|1\/2-1\/2|½-½|\*)$/;
@@ -100,7 +100,13 @@ export function readPgn(text, title = '') {
         else n.comment = (n.comment ? n.comment + ' ' : '') + t.v;
         continue;
       }
-      if (t.k === 'nag') { if (!lost && n.parent && !n.nags.includes(t.v)) n.nags.push(t.v); continue; }
+      if (t.k === 'nag') { 
+        if (lost || !n.parent || n.nags.includes(t.v)) continue;
+        n.nags.push(t.v);
+        const l = links.at(-1), sign = NAG_TEXT[t.v];             // $6 is printed as ?! after its move
+        if (sign && l?.n === n.id && l.e === out.trimEnd().length) { out = out.trimEnd() + sign + ' '; l.e = out.length - 1; }
+        continue;
+      }
       // a move
       const mark = t.v.match(/[!?]+$/)?.[0] || '';
       const san = t.v.slice(0, t.v.length - mark.length).replace(/^0-0-0/, 'O-O-O').replace(/^0-0/, 'O-O').replace(/e\.?p\.?$/, '');

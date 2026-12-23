@@ -38,6 +38,7 @@ test('games, variations, comments, marks and start positions', () => {
   assert.deepEqual(m[3].nags, [1]); assert.deepEqual(m[7].nags, [1]); assert.equal(a.root.comment, 'A quiet start.');
   assert.equal(line(b), 'Qxe1#'); assert.equal(b.title, 'Game 2');
   assert.ok(makeExercises(book).length >= 2);
+  assert.ok(blocks.some(b => b.text.includes('2.Nf3! Nc6')));
   // every link covers the move it names
   book.links.forEach((ls, i) => { for (const l of ls) assert.ok(blocks[i].text.slice(l.s, l.e).startsWith(book.games[l.g].byId.get(l.n).san)); });
 });
