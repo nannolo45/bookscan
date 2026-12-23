@@ -10,6 +10,9 @@ android {
     defaultConfig { minSdk = 26 }
     // The board view lives with the desktop app; the phone apps pack the same files.
     sourceSets["main"].assets.srcDir("../../desktop/bookscan/chess_app")
+    // Stockfish with all cores, if stockfish.sh was run
+    sourceSets["main"].assets.srcDir("build/stockfish/assets")
+    sourceSets["main"].jniLibs.srcDir("build/stockfish/jni")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

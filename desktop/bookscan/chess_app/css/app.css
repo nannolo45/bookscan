@@ -65,11 +65,18 @@ body.drag::after{content:"Drop your PGN, EPUB or PDF";position:fixed;inset:12px;
 .status{font-size:15px;color:var(--muted);min-height:22px}
 .status b{color:var(--ink)}
 .engineOut{font-size:14px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:var(--panel)}
-.engineOut .pv{display:flex;gap:8px;padding:3px 0;align-items:baseline;overflow:hidden;white-space:nowrap}
+.engineOut .pv{display:flex;gap:8px;padding:3px 0;align-items:baseline;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
+.engineOut .pv::-webkit-scrollbar{display:none}
 .engineOut .ev{font-weight:700;min-width:52px;font-variant-numeric:tabular-nums}
-.engineOut .pv span.m{cursor:pointer;border-radius:4px;padding:0 2px}
-.engineOut .pv span.m:hover{background:var(--accentBg)}
-.engineOut .meta{color:var(--muted);font-size:12px}
+.engineOut .pick span.m{cursor:pointer;border-radius:4px;padding:0 2px}
+.engineOut .pick span.m:hover{background:var(--accentBg)}
+.engineOut .meta{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px}
+.engineOut .who{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.engineOut .meta button{flex:none;min-height:34px;padding:2px 9px;font-size:13px;display:inline-flex;align-items:center}
+.setList{display:flex;flex-direction:column;gap:8px}
+.setList label{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}
+.setList select{min-width:9em}
+.splitter{display:none}
 .alsoIn{font-size:14px}
 .alsoIn button{background:none;border:0;color:var(--accent);cursor:pointer;padding:2px 4px;text-decoration:underline;font-size:14px}
 
@@ -163,10 +170,16 @@ figure .row{gap:6px}
   .controls{gap:5px;flex-wrap:nowrap}
   .controls button{min-width:0;flex:1;padding:0 4px}
   .controls .toggle{flex:1.6;padding:0 6px;margin-left:0}
-  .boardBox{flex:none;width:min(100%,45vh);width:min(100%,45dvh);max-width:none}
+  .boardBox{flex:none;width:min(100%,45vh);width:min(100%,var(--split,45dvh));max-width:none}
+  .evalBar:not([hidden])+.boardBox{max-width:calc(100% - 26px)}
+  .splitter{display:grid;place-items:center;flex:none;height:18px;margin:-4px 0;cursor:row-resize;touch-action:none}
+  .splitter::before{content:"";width:52px;height:5px;border-radius:3px;background:var(--muted);opacity:.7}
+  .splitter:active::before,.splitter:focus-visible::before{background:var(--accent);opacity:1}
   .status{font-size:14px;min-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .alsoIn{display:none}
-  .engineOut .pv:nth-child(n+2),.engineOut .meta,.studying #quality{display:none}
+  .studying #quality{display:none}
+  .engineOut{padding:3px 8px;font-size:13.5px}
+  .engineOut .pv{padding:2px 0}
   .sideCol{flex:1;min-height:0;border-radius:12px 12px 0 0;border-bottom:0}
   .tabs{flex:none}
   .tabs button{min-height:40px}
@@ -174,6 +187,7 @@ figure .row{gap:6px}
 }
 @media (max-height:560px) and (orientation:landscape){
   .boardView{flex-direction:row}
+  .splitter{display:none}
   .boardCol{width:min(50%,calc(100vh - 130px))}
   .controls .toggle{font-size:13px;padding:0 2px}
   .boardRow{justify-content:flex-start}
@@ -276,7 +290,7 @@ label.check input{width:20px;height:20px;flex:none}
 .reading{overflow:hidden}
 .reading .boardView{position:fixed;inset:0;z-index:30;height:auto;display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0;background:var(--bg)}
 .reading .sideCol{order:1;flex:1;min-height:0;border:0;border-radius:0}
-.reading .tabs,.reading #quality,.reading .secBar [id^=secStep],.reading .evalBar,.reading .engineOut,.reading .alsoIn,.reading #engineBtn{display:none}
+.reading .splitter,.reading .tabs,.reading #quality,.reading .secBar [id^=secStep],.reading .evalBar,.reading .engineOut,.reading .alsoIn,.reading #engineBtn{display:none}
 .reading .pane{flex:1;min-height:0;max-height:none;padding:12px 20px 40px}
 .reading #pane-book>*{max-width:42rem;margin-left:auto;margin-right:auto}
 .reading .textSize{display:flex;gap:6px}
@@ -292,6 +306,8 @@ label.check input{width:20px;height:20px;flex:none}
 .reading.peek .controls{display:grid;grid-template-columns:1fr 1fr;gap:6px;align-content:start}
 .reading.peek .controls button{min-width:0;background:var(--bg)}
 .reading.peek #peekClose{display:block}
+.reading.peek .statusRow{flex-direction:column;align-items:flex-start}
+.reading.peek .statusRow .status{flex:none;width:100%}
 .reading.peek .status{display:block;font-size:13px;white-space:normal;overflow:hidden}
 @media (max-height:560px) and (orientation:landscape){
   .reading .boardView{flex-direction:row}
@@ -301,6 +317,17 @@ label.check input{width:20px;height:20px;flex:none}
   .reading.peek .controls button{order:0}
   .reading.peek .status{display:none}
 }
+
+/* Training: the board, one bar with the buttons, and the text */
+.drilling #study :is(.controls,.statusRow,.engineOut,.evalBar,.tabs){display:none}
+.drilling #pane-train{padding-top:0}
+.tBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;position:sticky;top:0;z-index:2;margin:0 -16px 8px;padding:8px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+.tHead{flex:1;min-width:88px;display:flex;flex-direction:column;line-height:1.25}
+#tBtns{display:flex;gap:6px;margin-left:auto}
+#tBtns .btn,#tBack{min-height:42px;padding:6px 12px}
+#tSub:empty{display:none}
+#tSub{margin-bottom:6px}
+.feedback .before{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
 
 /* repertoires */
 .statusRow{display:flex;align-items:center;gap:8px}

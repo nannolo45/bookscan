@@ -49,7 +49,11 @@ fun boardPage(
 ): WebView {
     val loader = WebViewAssetLoader.Builder().addPathHandler("/chess/", WebViewAssetLoader.AssetsPathHandler(context))
         .apply { paths.forEach { (path, handler) -> addPathHandler(path, handler) } }.build()
-    return WebView(context).apply {
+    val engine = BoardEngine(context)
+    return object : WebView(context) {
+        override fun destroy() { engine.stop(); super.destroy() }
+    }.apply {
+        engine.page = this
         // Without this the view counts as "as high as its content", and the page is told its window has
         // no height: the board, sized to the window, then can't stay in view.
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -73,6 +77,7 @@ fun boardPage(
             }
         }
         addJavascriptInterface(BoardFiles(context, this), "BookscanHost")
+        addJavascriptInterface(engine, "BookscanEngine")
     }.also { page ->
         page.tag = Uri.parse("https://${WebViewAssetLoader.DEFAULT_DOMAIN}/chess/index.html").buildUpon()
             .apply { query.forEach { (k, v) -> appendQueryParameter(k, v) } }.build().toString()
@@ -171,6 +176,17 @@ class BoardFiles(private val context: Context, private val page: WebView) {
     fun shareDownload() {
         val uri = download ?: return
         main.post { shareUri(context, uri, downloadName() ?: "your books", "application/zip") }
+    }
+
+    /** Shows a page of Lichess, in its app or the browser. The page can't open anything else. */
+    @JavascriptInterface
+    fun openUrl(url: String) {
+        val uri = Uri.parse(url)
+        if (uri.scheme != "https" || uri.host != "lichess.org") return
+        main.post {
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                .onFailure { Toast.makeText(context, "There is no browser to open Lichess with", Toast.LENGTH_LONG).show() }
+        }
     }
 
     /** The screen stays on while many books are copied: Android pauses the page when it goes dark. */

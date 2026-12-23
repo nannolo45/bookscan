@@ -1,39 +1,73 @@
-// Stockfish 18 (lite, single thread) in a Web Worker, (WebAssembly).
+// Stockfish. In the phone apps it is a program of its own that uses several cores (platform.engine);
+// anywhere else, or if that one won't start, it runs in the page: Stockfish 18 lite, one core, in a Web Worker.
 import { Chess } from '../lib/chess.js';
 
+const EVERY = 200;      // ms between two reports: a fast engine says far more than anyone can read
+
 export class Engine {
-  constructor() {
+  // native: { start(onLine, onExit) -> Promise, send(line) }, or null
+  constructor(native = null) {
     this.listeners = new Set();
+    this.native = native; this.options = {}; this.told = {};
     this.ready = this._boot();
-    this.busy = false;
-    this.queue = null;
   }
   async _boot() {
-    const tryStart = (url) => new Promise((res, rej) => {
-      let w;
-      try { w = new Worker(url); } catch (e) { rej(e); return; }
-      const t = setTimeout(() => { w.terminate(); rej(new Error('engine timeout')); }, 20000);
-      w.onmessage = (e) => { if (String(e.data).startsWith('uciok')) { clearTimeout(t); res(w); } };
-      w.onerror = (e) => { clearTimeout(t); w.terminate(); rej(e); };
-      w.postMessage('uci');
-    });
-    this.w = await tryStart('engine/stockfish-18-lite-single.js'); this.flavor = 'Stockfish 18';
-    this.w.onmessage = (e) => this._line(String(e.data));
-    this.w.postMessage('setoption name MultiPV value 3');
-    this.w.postMessage('isready');
+    if (this.native) {
+      try { await this._hello(this._startNative()); return this; }
+      catch (e) { console.warn('the fast engine did not start', e); this.native = null; }
+    }
+    await this._hello(this._startWorker());
     return this;
   }
-  _line(l) { for (const f of this.listeners) f(l); }
+  async _startNative() {
+    const n = this.native;
+    await n.start(l => this._line(l), () => this._gone(n));
+    this.send = l => n.send(l);
+  }
+  async _startWorker() {
+    const w = new Worker('engine/stockfish-18-lite-single.js');
+    w.onmessage = e => this._line(String(e.data));
+    w.onerror = () => this._failed?.(new Error('engine error'));
+    this.send = l => w.postMessage(l);
+  }
+  // Asks for its name, and waits until it answers
+  async _hello(started) {
+    let off, timer;
+    try {
+      await new Promise((res, rej) => {
+        this._failed = rej; timer = setTimeout(() => rej(new Error('engine timeout')), 20000);
+        off = this.on(l => {
+          const name = /^id name (Stockfish [\d.]+)/.exec(l); if (name) this.flavor = name[1];
+          if (l.startsWith('uciok')) res();
+        });
+        started.then(() => this.send('uci')).catch(rej);
+      });
+    } finally { clearTimeout(timer); off?.(); this._failed = null; }
+    this.told = {};
+  }
+  // The program ended by itself. Go on with the one in the page.
+  _gone(n) {
+    if (this._failed) return this._failed(new Error('engine ended'));
+    if (this.native !== n) return;
+    this.native = null;
+    const job = this.cur; this.cur = null; job?.off();
+    if (job && !this.next) this.next = job;       // asked again, unless something newer waits
+    else job?.resolve(null);
+    this.ready = this._boot(); this.ready.then(() => { if (!this.cur) this._start(); }, () => { this.next?.reject(new Error('no engine')); this.next = null; });
+  }
+  // a copy: the last line of one analysis starts the next one, which must not hear it
+  _line(l) { for (const f of [...this.listeners]) f(l); }
   on(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
+  _option(name, value) { if (value && this.told[name] !== value) { this.told[name] = value; this.send(`setoption name ${name} value ${value}`); } }
 
-  // Analyse a position; calls onInfo({depth, lines:[{cp,mate,pv:[san]}]}) as it deepens.
+  // Analyse a position; calls onInfo({depth, nps, lines:[{cp,mate,pv:[san]}]}) as it deepens.
   // A new request replaces the running one (it is stopped first).
   analyse(fen, opts = {}) {
     return new Promise(async (resolve, reject) => {
       try { await this.ready; } catch (e) { reject(e); return; }
       if (this.next) this.next.resolve(null);
-      this.next = { fen, opts, resolve };
-      if (this.cur) this.w.postMessage('stop'); else this._start();
+      this.next = { fen, opts, resolve, reject };
+      if (this.cur) this.send('stop'); else this._start();
     });
   }
   _start() {
@@ -41,30 +75,31 @@ export class Engine {
     if (!job) { this.cur = null; return; }
     this.cur = job;
     const { fen, opts: { depth = 22, multipv = 3, movetime = 0, onInfo = () => {} } } = job;
-    const lines = [];
-    const turn = fen.split(' ')[1];
-    const off = this.on((l) => {
+    const raw = [], sign = fen.split(' ')[1] === 'w' ? 1 : -1;      // scores from White's point of view
+    const lines = () => raw.filter(Boolean).map(r => r.done ||= { depth: r.depth, cp: r.cp == null ? null : sign * r.cp, mate: r.mate == null ? null : sign * r.mate, uci: r.uci, pv: uciToSan(fen, r.uci) });
+    let at = 0, nps = 0, timer = null;
+    const report = () => { timer = null; at = performance.now(); if (this.cur === job && !this.next) onInfo({ depth: raw[0].depth, nps, lines: lines() }); };
+    const off = this.on(l => {
       if (l.startsWith('info') && l.includes(' pv ')) {
-        if (this.next) return; // being replaced
-        const d = +(/ depth (\d+)/.exec(l) || [])[1];
-        const k = +(/ multipv (\d+)/.exec(l) || [0, 1])[1];
-        const cp = /score cp (-?\d+)/.exec(l), mt = /score mate (-?\d+)/.exec(l);
-        const pv = l.split(' pv ')[1].trim().split(/\s+/);
-        const sign = turn === 'w' ? 1 : -1; // report from White's point of view
-        lines[k - 1] = { depth: d, cp: cp ? sign * +cp[1] : null, mate: mt ? sign * +mt[1] : null, uci: pv, pv: uciToSan(fen, pv) };
-        if (k === 1 || k === multipv) onInfo({ depth: d, lines: lines.filter(Boolean) });
+        if (this.next || / (upper|lower)bound /.test(l)) return;    // being replaced, or not a real score yet
+        const num = re => { const m = re.exec(l); return m ? +m[1] : null; };
+        raw[(num(/ multipv (\d+)/) || 1) - 1] = { depth: num(/ depth (\d+)/), cp: num(/score cp (-?\d+)/), mate: num(/score mate (-?\d+)/), uci: l.split(' pv ')[1].trim().split(/\s+/) };
+        nps = num(/ nps (\d+)/) || nps;
+        if (raw[0] && !timer) timer = setTimeout(report, Math.max(0, at + EVERY - performance.now()));
       } else if (l.startsWith('bestmove')) {
-        off();
-        job.resolve({ best: l.split(' ')[1], lines: lines.filter(Boolean) });
+        job.off(); if (raw[0]) report();
+        job.resolve({ best: l.split(' ')[1], lines: lines() });
         this.cur = null;
         this._start();
       }
     });
-    this.w.postMessage(`setoption name MultiPV value ${multipv}`);
-    this.w.postMessage(`position fen ${fen}`);
-    this.w.postMessage(movetime ? `go movetime ${movetime}` : `go depth ${depth}`);
+    job.off = () => { clearTimeout(timer); off(); };
+    if (this.native) { this._option('Threads', this.options.threads); this._option('Hash', this.options.hash); }
+    this._option('MultiPV', multipv);
+    this.send(`position fen ${fen}`);
+    this.send(movetime ? `go movetime ${movetime}` : `go depth ${depth}`);
   }
-  stop() { if (this.next) { this.next.resolve(null); this.next = null; } if (this.cur) this.w.postMessage('stop'); }
+  stop() { if (this.next) { this.next.resolve(null); this.next = null; } if (this.cur) this.send('stop'); }
 }
 
 export function uciToSan(fen, uci) {

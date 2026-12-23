@@ -3,7 +3,7 @@
 import { Chessground } from '../lib/chessground.js';
 import { Chess } from '../lib/chess.js';
 import { START, posKey, tryMove, plyOfFen, NAG_TEXT, nextOf } from './parser.js';
-import { fmtEval } from './engine.js';
+import { Analysis } from './analysis.js';
 import { store } from './store.js';
 import * as R from './repertoire.js';
 import * as T from './schedule.js';
@@ -22,6 +22,10 @@ export class RepView {
       movable: { free: false, showDests: true, events: { after: (o, d) => this.played(o, d) } }, premovable: { enabled: false }, drawable: { enabled: true }
     });
     new ResizeObserver(() => this.cg.redrawAll()).observe($('#repBoard'));
+    this.panel = new Analysis({
+      out: $('#repOut'), esc: c.esc, ls: c.ls, openDialog: c.openDialog, closeDialog: c.closeDialog, getEngine: c.getEngine, side: () => this.cg.state.orientation,
+      onTop: top => { const u = top.uci[0]; if (u) this.cg.setAutoShapes([{ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: 'paleBlue' }]); }
+    });
     $('#repControls').addEventListener('click', e => { const b = e.target.closest('[data-nav]'); if (b) this.nav(b.dataset.nav); });
     $('#repTabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) { this.tab = b.dataset.tab; this.render(); } });
     $('#repEngine').onclick = () => { this.engineOn = !this.engineOn; this.render(); };
@@ -376,18 +380,13 @@ export class RepView {
   }
 
   analyse(b) {
-    const { $, esc, getEngine } = this.c, out = $('#repOut');
+    const { $, getEngine } = this.c, out = $('#repOut');
     $('#repEngine').setAttribute('aria-pressed', String(this.engineOn)); out.hidden = !this.engineOn;
     if (this.engineOn) this.stopCheck();
-    if (!this.engineOn) { if (this.ran && !this.checking) getEngine().stop(); this.ran = false; return; }
+    if (!this.engineOn) { this.panel.stop(); if (this.ran && !this.checking) getEngine().stop(); this.ran = false; return; }
     this.ran = true;
-    if (b.isGameOver()) { out.innerHTML = '<span class="muted">Game over</span>'; return; }
-    const fen = this.fen; out.innerHTML = '<span class="muted">Stockfish is thinking…</span>';
-    getEngine().analyse(fen, { depth: 22, multipv: 3, onInfo: ({ depth, lines }) => {
-      if (this.fen !== fen || $('#rep').hidden) return;
-      out.innerHTML = lines.map(l => `<div class="pv"><span class="ev">${fmtEval(l)}</span><span>${esc(R.lineText(fen, l.pv.slice(0, 10)))}</span></div>`).join('') + `<div class="meta">Stockfish 18 · depth ${depth}</div>`;
-      const u = lines[0]?.uci?.[0]; if (u) this.cg.setAutoShapes([{ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: 'paleBlue' }]);
-    } }).catch(() => { out.innerHTML = '<span class="muted">Stockfish could not start here.</span>'; });
+    if (b.isGameOver()) { this.panel.stop(); this.panel.say('Game over'); return; }
+    this.panel.show(this.fen);
   }
 
   // ---------- its settings ----------

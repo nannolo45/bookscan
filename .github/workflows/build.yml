@@ -98,6 +98,14 @@ jobs:
           else
             echo "::warning::No ANDROID_KEYSTORE_B64 secret: the APK is signed with a throwaway debug key and will not update over an installed copy."
           fi
+      - uses: actions/cache@v4
+        id: stockfish
+        with:
+          path: android/board/build/stockfish
+          key: stockfish-${{ hashFiles('android/board/stockfish.sh') }}
+      - name: Stockfish for Android
+        if: steps.stockfish.outputs.cache-hit != 'true'
+        run: board/stockfish.sh
       - run: ./gradlew --no-daemon assembleRelease
         env: { BOOKSCAN_KEYSTORE_PASSWORD: "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" }
       - run: |

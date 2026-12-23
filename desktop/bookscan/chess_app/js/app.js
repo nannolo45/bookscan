@@ -2,7 +2,8 @@ import { Chessground } from '../lib/chessground.js';
 import { Chess } from '../lib/chess.js';
 import { parseBook, makeExercises, mainline, nextOf, pathTo, posKey, NAG_TEXT, bookToPgn, gameToPgn, LANGS, START } from './parser.js';
 import { readEpub, readPdf, suspectFigurines, fenInText } from './extract.js';
-import { Engine, fmtEval } from './engine.js';
+import { Engine } from './engine.js';
+import { Analysis } from './analysis.js';
 import { store } from './store.js';
 import { SAMPLE, SAMPLE_TITLE, textToBlocks } from './sample.js';
 import { Trainer } from './trainer.js';
@@ -25,10 +26,10 @@ if (self.pdfjsLib) self.pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker
 
 const S = { rec: null, P: null, ex: [], g: null, node: null, orient: 'white', tab: 'book', sec: 0, sections: [], urls: [], engineOn: false, uid: 0, pdf: null };
 let engine = null;
-const trainer = new Trainer({ get S() { return S; }, setBoard, toast, esc, goTo: (g, n) => { switchTab('book'); goTo(g, n, { follow: true }); }, getEngine, saveProgress: () => store.saveProgress(S.progress) });
+const trainer = new Trainer({ get S() { return S; }, setBoard, toast, esc, ls, contents: (...a) => contentsDialog(...a), goTo: (g, n) => { switchTab('book'); goTo(g, n, { follow: true }); }, getEngine, saveProgress: () => store.saveProgress(S.progress) });
 
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), ms); }
-function getEngine() { if (!engine) engine = new Engine(); return engine; }
+function getEngine() { if (!engine) engine = new Engine(platform.engine); return engine; }
 
 // ---------- capabilities (downloads, asking Claude) ----------
 const syncPlatform = () => {
@@ -98,6 +99,28 @@ const reps = new RepView({
     S.fromRep = true;      // Back returns to the repertoire
   }
 });
+
+// ---------- the bar between board and text (phones and small windows) ----------
+// Pulled up the text gets more room, pulled down the board does. Kept as a share of the window's height.
+{
+  const root = document.documentElement, bars = document.querySelectorAll('.splitter');
+  const set = (v, keep) => { if (v) root.style.setProperty('--split', v * 100 + 'dvh'); else root.style.removeProperty('--split'); if (keep) ls.set('split', v); };
+  set(ls.get('split', null));
+  for (const bar of bars) {
+    const box = bar.parentElement.querySelector('.boardBox'), text = bar.parentElement.querySelector('.sideCol');
+    const size = h => {      // the board can't get wider than the window, and the text keeps its first lines
+      const most = Math.min(box.parentElement.clientWidth, box.offsetWidth + text.offsetHeight - 110);
+      return Math.max(120, Math.min(most, h)) / innerHeight;
+    };
+    let from = null;
+    bar.addEventListener('pointerdown', e => { from = { y: e.clientY, h: box.offsetWidth }; bar.setPointerCapture(e.pointerId); e.preventDefault(); });
+    bar.addEventListener('pointermove', e => { if (from) { from.v = size(from.h + e.clientY - from.y); set(from.v); } });
+    const end = () => { if (from?.v) ls.set('split', from.v); from = null; };
+    bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
+    bar.addEventListener('dblclick', () => set(null, true));
+    bar.addEventListener('keydown', e => { const d = { ArrowUp: -24, ArrowDown: 24 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); set(size(box.offsetWidth + d), true); } });
+  }
+}
 
 // ---------- hero board on the library page ----------
 const hero = Chessground($('#heroBoard'), { viewOnly: true, coordinates: false, fen: 'r1b1kb1r/p2nqppp/2p2n2/1B2p1B1/4P3/1Q6/PPP2PPP/2KR3R b kq - 1 11' });
@@ -273,6 +296,7 @@ self.bookscanBack = () => {
   if (!$('#overlay').hidden) { if ($('#overlay').dataset.closable) closeDialog(); return true; }
   if (picked) { picked = null; renderShelf(true); return true; }
   if (closeReading()) return true;
+  if (trainer.active && !$('#study').hidden) { trainer.quit(); return true; }
   if (!$('#rep').hidden) return reps.goBack();
   if ($('#study').hidden || new URLSearchParams(location.search).get('lesson')) return false;
   if (S.fromRep) { S.fromRep = false; showView('rep'); reps.render(); return true; }
@@ -972,37 +996,34 @@ $('#engineBtn').onclick = () => {
   S.engineOn = !S.engineOn;
   $('#engineBtn').setAttribute('aria-pressed', String(S.engineOn));
   $('#engineOut').hidden = !S.engineOn; $('#evalBar').hidden = !S.engineOn;
-  if (S.engineOn) { $('#engineOut').innerHTML = '<span class="muted">Starting Stockfish…</span>'; analyse(); } else engine?.stop();
+  if (S.engineOn) analyse(); else { panel.stop(); engine?.stop(); }
 };
 function analyse() {
   if (!S.engineOn || !S.node || $('#study').hidden || (S.tab === 'train' && trainer.active)) return;
   const fen = S.node.fen;
   const c = new Chess(fen);
-  if (c.isGameOver()) { $('#engineOut').innerHTML = `<span class="muted">${c.isCheckmate() ? 'Checkmate' : 'Game over'}</span>`; setEval(c.isCheckmate() ? (c.turn() === 'w' ? -10000 : 10000) : 0, c.isCheckmate() ? '#' : '0'); return; }
-  getEngine().analyse(fen, {
-    depth: 24, multipv: 3, onInfo: ({ depth, lines }) => {
-      if (S.node.fen !== fen) return;
-      const ply = S.node.ply;
-      $('#engineOut').innerHTML = lines.map((l, i) => `<div class="pv"><span class="ev">${fmtEval(l)}</span><span>${l.pv.slice(0, 10).map((s, j) => { const p = ply + j; return `${p % 2 === 0 ? `<span class="muted">${p / 2 + 1}.</span>` : j === 0 ? `<span class="muted">${(p + 1) / 2}...</span>` : ''}<span class="m" data-l="${i}" data-j="${j}">${esc(s)}</span>`; }).join(' ')}</span></div>`).join('') + `<div class="meta">${esc(engine.flavor || 'Stockfish')} · depth ${depth}</div>`;
-      $('#engineOut')._lines = lines;
-      const top = lines[0]; if (top) setEval(top.mate != null ? (top.mate > 0 ? 10000 : -10000) : top.cp, fmtEval(top));
-      if (top?.uci?.[0]) cg.setAutoShapes([{ orig: top.uci[0].slice(0, 2), dest: top.uci[0].slice(2, 4), brush: 'paleBlue' }]);
-    }
-  }).catch(() => { $('#engineOut').innerHTML = '<span class="muted">Stockfish could not start here.</span>'; });
+  if (c.isGameOver()) { panel.stop(); engine?.stop(); panel.say(c.isCheckmate() ? 'Checkmate' : 'Game over'); setEval(c.isCheckmate() ? (c.turn() === 'w' ? -10000 : 10000) : 0, c.isCheckmate() ? '#' : '0'); return; }
+  panel.show(fen);
 }
-function setEval(cp, txt) { const p = 50 + 50 * (2 / (1 + Math.exp(-0.004 * cp)) - 1); $('#evalFill').style.height = (S.orient === 'white' ? p : 100 - p) + '%'; $('#evalNum').textContent = txt; }
-$('#engineOut').addEventListener('click', e => {
-  const m = e.target.closest('.m'); if (!m) return;
-  const l = $('#engineOut')._lines?.[+m.dataset.l]; if (!l) return;
-  let n = S.node;
-  for (let j = 0; j <= +m.dataset.j; j++) {
-    const c = new Chess(n.fen); let mv; try { mv = c.move(l.pv[j]); } catch { break; }
-    let child = n.kids.find(k => k.san === mv.san);
-    if (!child) { child = { id: 'u' + (++S.uid), parent: n, san: mv.san, fen: c.fen(), ply: n.ply + 1, nags: [], comment: '', kids: [], user: true, refs: [], ft: [mv.from, mv.to] }; n.kids.push(child); S.g.byId.set(child.id, child); }
-    n = child;
+const panel = new Analysis({
+  out: $('#engineOut'), esc, ls, openDialog, closeDialog, getEngine, side: () => S.orient,
+  onTop: (top, text) => {
+    setEval(top.mate != null ? (top.mate > 0 ? 10000 : -10000) : top.cp, text);
+    if (top.uci[0]) cg.setAutoShapes([{ orig: top.uci[0].slice(0, 2), dest: top.uci[0].slice(2, 4), brush: 'paleBlue' }]);
+  },
+  // a tapped move: the line up to it goes on the board
+  onPick: sans => {
+    let n = S.node;
+    for (const san of sans) {
+      const c = new Chess(n.fen); let mv; try { mv = c.move(san); } catch { break; }
+      let child = n.kids.find(k => k.san === mv.san);
+      if (!child) { child = { id: 'u' + (++S.uid), parent: n, san: mv.san, fen: c.fen(), ply: n.ply + 1, nags: [], comment: '', kids: [], user: true, refs: [], ft: [mv.from, mv.to] }; n.kids.push(child); S.g.byId.set(child.id, child); }
+      n = child;
+    }
+    goTo(S.g, n, { follow: true });
   }
-  goTo(S.g, n, { follow: true });
 });
+function setEval(cp, txt) { const p = 50 + 50 * (2 / (1 + Math.exp(-0.004 * cp)) - 1); $('#evalFill').style.height = (S.orient === 'white' ? p : 100 - p) + '%'; $('#evalNum').textContent = txt; }
 
 // ---------- tabs ----------
 function switchTab(t) {
@@ -1028,7 +1049,9 @@ $('#settingsBtn').onclick = () => {
   <div class="figmap">${sus.map(([ch, n], i) => `<span class="ch">${esc(ch)}</span><span class="small muted">seen ${n} times</span><select data-ch="${i}">${opts.map(([v, l], j) => `<option value="${j}" ${(r.settings.custom[ch] === v && v !== '' && j < 6) || (j === 0 && r.settings.custom[ch] === undefined) || (j === 6 && r.settings.custom[ch] === '') ? 'selected' : ''}>${l}</option>`).join('')}</select>`).join('')}</div></div>` : '<p class="muted small">No unusual piece symbols found.</p>'}
   <p class="muted small">${r.kind === 'pdf' ? 'PDF' : r.kind === 'epub' ? 'EPUB' : r.kind === 'pgn' ? 'PGN' : r.kind === 'scan' ? 'Scanned' : 'Text'} · ${r.blocks.length} paragraphs · ${S.P.linked} moves placed, ${S.P.unlinked} not placed.</p>
   ${r.kind === 'pgn' && platform.tidy ? `<div class="row"><button id="sTidy" class="btn" type="button">Tidy the text with Claude</button>${r.tidy ? '<button id="sPlain" class="btn" type="button">Back to the original text</button>' : ''}</div>` : ''}
+  <label class="check"><input id="sAuto" type="checkbox" ${trainer.auto ? 'checked' : ''}> When training, the other side answers by itself</label>
   <div class="row"><button id="sSave" class="btn primary" type="button">Save and re-read</button><button class="btn" data-close type="button">Cancel</button></div>`);
+  $('#sAuto').onchange = e => { ls.set('trainAuto', e.target.checked); if ($('#tAuto')) $('#tAuto').checked = e.target.checked; };
   if ($('#sTidy')) $('#sTidy').onclick = async () => { await tidyBook(r); await openBook(r.id, r); };
   if ($('#sPlain')) $('#sPlain').onclick = async () => { delete r.tidy; closeDialog(); await saveRec(r); await openBook(r.id, r); };
   $('#sSave').onclick = async () => {
