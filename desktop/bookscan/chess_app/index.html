@@ -44,6 +44,7 @@
       <div id="heroBoard" class="heroBoard" aria-hidden="true"></div>
     </div>
     <div class="wrap">
+      <section id="repList"></section>
       <section id="shelf" hidden>
         <button id="resume" class="resume" type="button" hidden></button>
         <div class="shelfHead"><h2>Your books</h2><button id="addBtn" class="btn primary" type="button" aria-expanded="false">Add a book</button></div>
@@ -71,7 +72,7 @@
           <p id="keepText" class="muted small"></p>
           <div class="row"><button id="keepAll" class="btn primary" type="button"></button></div>
         </div>
-        <p class="muted small">Or get everything as one .zip: your PGN and PDF files, with your folders, views and training records. Open it here again, or on another device or app, to have it all there.</p>
+        <p class="muted small">Or get everything as one .zip: your PGN and PDF files, with your folders, views, repertoires and training records. Open it here again, or on another device or app, to have it all there.</p>
         <div class="row">
           <button id="exportLib" class="btn" type="button" data-needs-save hidden>Save all as files</button>
           <label class="btn" for="importLib">Open a saved .zip</label>
@@ -88,7 +89,7 @@
   </section>
 
   <!-- STUDY -->
-  <section id="study" class="view" hidden>
+  <section id="study" class="view boardView" hidden>
     <div class="boardCol">
       <div class="boardRow">
         <div id="evalBar" class="evalBar" hidden><div id="evalFill"></div><span id="evalNum"></span></div>
@@ -103,7 +104,7 @@
         <button type="button" id="peekClose" aria-label="Hide the board">✕</button>
         <button type="button" id="engineBtn" class="toggle" aria-pressed="false">Engine</button>
       </div>
-      <div id="status" class="status"></div>
+      <div class="statusRow"><div id="status" class="status"></div><button id="repAdd" class="ghost small" type="button">+ Repertoire</button></div>
       <div id="engineOut" class="engineOut" hidden></div>
       <div id="alsoIn" class="alsoIn"></div>
     </div>
@@ -137,6 +138,30 @@
         </div>
       </div>
       <div id="pane-train" class="pane" hidden></div>
+    </div>
+  </section>
+
+  <!-- REPERTOIRE -->
+  <section id="rep" class="view boardView" hidden>
+    <div class="boardCol">
+      <div class="boardRow"><div class="boardBox"><div id="repBoard" class="theBoard"></div></div></div>
+      <div id="repControls" class="controls">
+        <button type="button" data-nav="start" aria-label="Start">⏮</button>
+        <button type="button" data-nav="prev" aria-label="Previous move">◀</button>
+        <button type="button" data-nav="next" aria-label="Next move">▶</button>
+        <button type="button" data-nav="flip" aria-label="Flip board">⇅</button>
+        <button type="button" id="repEngine" class="toggle" aria-pressed="false">Engine</button>
+      </div>
+      <div id="repStatus" class="status repStatus"></div>
+      <div id="repOut" class="engineOut" hidden></div>
+    </div>
+    <div class="sideCol">
+      <nav id="repTabs" class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="moves" aria-selected="true">Moves</button>
+        <button type="button" role="tab" data-tab="lines" aria-selected="false">Lines</button>
+        <button type="button" role="tab" data-tab="decide" aria-selected="false">To decide</button>
+      </nav>
+      <div id="repPane" class="pane"></div>
     </div>
   </section>
 </main>

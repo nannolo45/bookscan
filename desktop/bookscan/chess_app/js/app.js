@@ -14,6 +14,7 @@ import { commentKey } from './comments.js';
 import { readPgn, decodePgn, looksLikePgn, MAX_GAMES } from './pgn.js';
 import { batches, tidyBatches } from './tidy.js';
 import { listFiles, readFile, titleOf as fileTitle, isSame, MAX_SIZE } from './collection.js';
+import { RepView } from './repview.js';
 import { FIELDS, ALL, checkShelf, allBooks, shownTitle, arrange, dayName, nasId } from './shelf.js';
 
 {
@@ -75,6 +76,26 @@ function onBoardMove(orig, dest) {
   goTo(S.g, child, { follow: true });
 }
 
+// ---------- repertoires ----------
+const reps = new RepView({
+  S, $, esc, ls, toast, openDialog, closeDialog, getEngine, miniBoard, showView,
+  save: (...a) => platform.save(...a),
+  // a PGN file whose games go straight into a repertoire
+  readGames: async f => {
+    const title = f.name.replace(/\.(pgn|txt)$/i, ''), { book } = readPgn(decodePgn(new Uint8Array(await f.arrayBuffer())), title);
+    if (!book.linked) throw new Error('There are no chess moves in it');
+    return { title, games: book.games };
+  },
+  openInBook: async (src, fen, san) => {
+    const rec = src.book && await store.get(src.book).catch(() => null);
+    if (!rec) return toast(`${src.title} is not on this device`);
+    await openStored(rec.id, rec); switchTab('book');
+    const hits = (S.P.index.get(posKey(fen)) || []).map(([g, n]) => [S.P.games[g], S.P.games[g].byId.get(n).kids.find(k => k.san === san)]).filter(h => h[1]);
+    const hit = hits.find(([g]) => g.title === src.game) || hits[0];
+    if (hit) goTo(hit[0], hit[1]);
+  }
+});
+
 // ---------- hero board on the library page ----------
 const hero = Chessground($('#heroBoard'), { viewOnly: true, coordinates: false, fen: 'r1b1kb1r/p2nqppp/2p2n2/1B2p1B1/4P3/1Q6/PPP2PPP/2KR3R b kq - 1 11' });
 new ResizeObserver(() => hero.redrawAll()).observe($('#heroBoard'));
@@ -99,6 +120,7 @@ async function renderLibrary() {
   const last = items.filter(x => x.opened).sort((a, b) => b.opened - a.opened)[0];
   $('#resume').hidden = !last;
   if (last) { $('#resume').dataset.id = last.id; $('#resume').innerHTML = `${cover(last.title)}<span class="bookText"><small>Carry on with</small><b>${esc(last.title)}</b><small>${esc(ls.get('pos:' + last.id, null)?.title || '')}</small></span><span class="go" aria-hidden="true">›</span>`; }
+  await reps.load(); reps.renderList();
   renderKeep();
   renderShelf();
 }
@@ -232,11 +254,13 @@ $('#sortBtn').onclick = () => {
 };
 
 function showView(v) {
-  document.body.classList.toggle('studying', v === 'study');
+  document.body.classList.toggle('studying', v !== 'library');
   if (v !== 'study') setReading(false);
-  $('#library').hidden = v !== 'library'; $('#study').hidden = v !== 'study';
-  $('#settingsBtn').hidden = v !== 'study';
-  if (v === 'library') { picked = null; $('#bookTitle').textContent = ''; if (engine) engine.stop(); renderLibrary(); showNas(); }
+  $('#library').hidden = v !== 'library'; $('#study').hidden = v !== 'study'; $('#rep').hidden = v !== 'rep';
+  $('#settingsBtn').hidden = v === 'library';
+  if (engine) engine.stop();
+  if (v === 'study') { $('#bookTitle').textContent = S.rec?.title || ''; reps.mark(S.node); if (S.node) analyse(); }
+  if (v === 'library') { picked = null; $('#bookTitle').textContent = ''; renderLibrary(); showNas(); }
   ls.set('view', v);
 }
 $('#homeBtn').onclick = () => showView('library');
@@ -245,6 +269,7 @@ self.bookscanBack = () => {
   if (!$('#overlay').hidden) { if ($('#overlay').dataset.closable) closeDialog(); return true; }
   if (picked) { picked = null; renderShelf(true); return true; }
   if (closeReading()) return true;
+  if (!$('#rep').hidden) return reps.goBack();
   if ($('#study').hidden || new URLSearchParams(location.search).get('lesson')) return false;
   showView('library'); return true;
 };
@@ -468,7 +493,7 @@ async function openSaved(file) {
   try {
     const n = await longWork(`Opening ${file.name}`, async (show, stopped) => {
       const zip = await openZip(file);
-      if (isLibrary(zip)) { const r = await importLibrary(zip, show, shelf); shelf = checkShelf(r.shelf); saveShelf(); return r.books; }
+      if (isLibrary(zip)) { const r = await importLibrary(zip, show, shelf); shelf = checkShelf(r.shelf); saveShelf(); return r.books || r.repertoires; }
       const pgns = zip.names.filter(x => /\.pgn$/i.test(x) && !/(^|\/)(\.|__MACOSX)/.test(x));
       if (!pgns.length) throw new Error('There are no PGN files in it');
       let n = 0;
@@ -824,7 +849,7 @@ function goTo(g, n, { follow = true } = {}) {
   if (!(S.tab === 'train' && trainer.active)) setBoard(n.fen, { last: lastOf(n) });
   markText(follow);
   renderMoves();
-  renderStatus();
+  renderStatus(); reps.mark(n);
   analyse();
   savePos();
 }
@@ -853,8 +878,9 @@ function nav(dir) {
 }
 document.querySelector('.controls').addEventListener('click', e => { const b = e.target.closest('[data-nav]'); if (b) { if (b.dataset.nav === 'flip') { S.orient = S.orient === 'white' ? 'black' : 'white'; cg.set({ orientation: S.orient }); } else nav(b.dataset.nav); } });
 addEventListener('keydown', e => {
-  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || !$('#overlay').hidden || $('#study').hidden) return;
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || !$('#overlay').hidden || !$('#library').hidden) return;
   const k = { ArrowLeft: 'prev', ArrowRight: 'next', Home: 'start', End: 'end', ArrowDown: 'down', ArrowUp: 'up', f: 'flip' }[e.key];
+  if (k && !$('#rep').hidden) { e.preventDefault(); return reps.nav(k); }
   if (k) { e.preventDefault(); if (k === 'flip') { S.orient = S.orient === 'white' ? 'black' : 'white'; cg.set({ orientation: S.orient }); } else nav(k); }
 });
 
@@ -908,7 +934,7 @@ $('#engineBtn').onclick = () => {
   if (S.engineOn) { $('#engineOut').innerHTML = '<span class="muted">Starting Stockfish…</span>'; analyse(); } else engine?.stop();
 };
 function analyse() {
-  if (!S.engineOn || !S.node || (S.tab === 'train' && trainer.active)) return;
+  if (!S.engineOn || !S.node || $('#study').hidden || (S.tab === 'train' && trainer.active)) return;
   const fen = S.node.fen;
   const c = new Chess(fen);
   if (c.isGameOver()) { $('#engineOut').innerHTML = `<span class="muted">${c.isCheckmate() ? 'Checkmate' : 'Game over'}</span>`; setEval(c.isCheckmate() ? (c.turn() === 'w' ? -10000 : 10000) : 0, c.isCheckmate() ? '#' : '0'); return; }
@@ -939,7 +965,7 @@ $('#engineOut').addEventListener('click', e => {
 
 // ---------- tabs ----------
 function switchTab(t) {
-  S.tab = t;
+  S.tab = t; $('#repAdd').hidden = t === 'train';
   for (const b of document.querySelectorAll('.tabs [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === t));
   for (const p of ['book', 'moves', 'train']) $('#pane-' + p).hidden = p !== t;
   if (t === 'moves') renderMoves();
@@ -951,6 +977,7 @@ document.querySelector('.tabs').addEventListener('click', e => { const b = e.tar
 
 // ---------- settings ----------
 $('#settingsBtn').onclick = () => {
+  if (!$('#rep').hidden) return reps.menu();
   const r = S.rec; const sus = suspectFigurines(r.blocks);
   const opts = [['', 'leave as is'], ['K', 'King'], ['Q', 'Queen'], ['R', 'Rook'], ['B', 'Bishop'], ['N', 'Knight'], ['', 'Pawn (remove)']];
   openDialog(`<h2>Book settings</h2>

@@ -50,11 +50,11 @@ textarea{width:100%;min-height:240px;font-family:ui-monospace,monospace;font-siz
 body.drag::after{content:"Drop your PGN, EPUB or PDF";position:fixed;inset:12px;border:4px dashed var(--accent);border-radius:16px;display:grid;place-items:center;font-size:28px;font-weight:700;background:color-mix(in srgb,var(--bg) 85%,transparent);z-index:50}
 
 /* study */
-#study{display:grid;grid-template-columns:minmax(0,46fr) minmax(0,54fr);gap:20px;padding:16px max(16px,calc((100vw - 1400px)/2));align-items:start}
+.boardView{display:grid;grid-template-columns:minmax(0,46fr) minmax(0,54fr);gap:20px;padding:16px max(16px,calc((100vw - 1400px)/2));align-items:start}
 .boardCol{position:sticky;top:76px;display:flex;flex-direction:column;gap:10px}
 .boardRow{display:flex;gap:8px}
 .boardBox{flex:1;max-width:min(100%,calc(100vh - 230px));}
-#board{width:100%;aspect-ratio:1}
+#board,.theBoard{width:100%;aspect-ratio:1}
 .evalBar{width:18px;border-radius:4px;background:#2b2724;position:relative;overflow:hidden;flex:none}
 #evalFill{position:absolute;left:0;right:0;bottom:0;background:#f4f1ec;transition:height .3s}
 #evalNum{position:absolute;left:0;right:0;top:4px;font-size:10px;text-align:center;color:#ddd;writing-mode:vertical-rl;margin:auto}
@@ -157,7 +157,7 @@ figure .row{gap:6px}
   .studying .top{position:static;flex:none;padding:2px 12px;gap:10px}
   .studying .brand span{display:none}
   .studying main{flex:1;min-height:0}
-  #study{height:100%;display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:6px 8px 0}
+  .boardView{height:100%;display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:6px 8px 0}
   .boardCol{position:static;flex:none;gap:6px}
   .boardRow{justify-content:center}
   .controls{gap:5px;flex-wrap:nowrap}
@@ -173,7 +173,7 @@ figure .row{gap:6px}
   .pane{flex:1;min-height:0;max-height:none;overflow-y:auto;overscroll-behavior:contain}
 }
 @media (max-height:560px) and (orientation:landscape){
-  #study{flex-direction:row}
+  .boardView{flex-direction:row}
   .boardCol{width:min(50%,calc(100vh - 130px))}
   .controls .toggle{font-size:13px;padding:0 2px}
   .boardRow{justify-content:flex-start}
@@ -264,17 +264,17 @@ label.check input{width:20px;height:20px;flex:none}
 
 /* The board's letters and numbers stand beside it, never under a piece */
 .boardBox{padding:0 0 15px 15px}
-#board coords{opacity:1;font:600 11px/1 system-ui,sans-serif}
-#board coords coord{flex:1 1 0;display:grid;place-items:center;transform:none;color:var(--muted)!important}
-#board coords.ranks{left:-15px;top:0;width:13px;height:100%}
-#board coords.files{left:0;bottom:-15px;width:100%;height:13px;text-transform:none}
+.boardBox coords{opacity:1;font:600 11px/1 system-ui,sans-serif}
+.boardBox coords coord{flex:1 1 0;display:grid;place-items:center;transform:none;color:var(--muted)!important}
+.boardBox coords.ranks{left:-15px;top:0;width:13px;height:100%}
+.boardBox coords.files{left:0;bottom:-15px;width:100%;height:13px;text-transform:none}
 
 /* Large reading view: only the text, and a small board once a move is tapped */
 .textSize,#peekClose,#readBtn .shrink,.reading #readBtn .grow{display:none}
 .reading #readBtn .shrink{display:inline}
 #readBtn{display:grid;place-items:center}
 .reading{overflow:hidden}
-.reading #study{position:fixed;inset:0;z-index:30;height:auto;display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0;background:var(--bg)}
+.reading .boardView{position:fixed;inset:0;z-index:30;height:auto;display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0;background:var(--bg)}
 .reading .sideCol{order:1;flex:1;min-height:0;border:0;border-radius:0}
 .reading .tabs,.reading #quality,.reading .secBar [id^=secStep],.reading .evalBar,.reading .engineOut,.reading .alsoIn,.reading #engineBtn{display:none}
 .reading .pane{flex:1;min-height:0;max-height:none;padding:12px 20px 40px}
@@ -294,10 +294,33 @@ label.check input{width:20px;height:20px;flex:none}
 .reading.peek #peekClose{display:block}
 .reading.peek .status{display:block;font-size:13px;white-space:normal;overflow:hidden}
 @media (max-height:560px) and (orientation:landscape){
-  .reading #study{flex-direction:row}
+  .reading .boardView{flex-direction:row}
   .reading.peek .boardCol{--b:min(42vw,calc(100vh - 80px));grid-template-columns:var(--b);grid-template-rows:auto auto;align-content:start;border-top:0;border-left:1px solid var(--line)}
   .reading.peek .boardRow{grid-row:auto}
   .reading.peek .controls{grid-template-columns:repeat(6,1fr)}
   .reading.peek .controls button{order:0}
   .reading.peek .status{display:none}
 }
+
+/* repertoires */
+.statusRow{display:flex;align-items:center;gap:8px}
+.statusRow .status{flex:1}
+#repAdd{flex:none;white-space:nowrap}#repAdd.in{color:var(--good);border-color:var(--good)}
+.repKing{flex:none;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line)}
+.repKing.white{background:#6b5a4a}.repKing.black{background:var(--ivory)}
+.repKing piece{position:static;width:36px;height:36px;background-size:cover}
+#repStatus{white-space:nowrap;overflow-x:auto;scrollbar-width:none;text-overflow:clip}
+.repHead{margin:4px 0 10px;font-size:16px;color:var(--muted)}
+.repMove{border:1px solid var(--line);border-radius:10px;padding:4px 4px 8px 12px;margin-bottom:8px;background:var(--panel)}
+.repMove.own{border-color:var(--good)}
+.repRow{display:flex;align-items:center;gap:8px}
+.repSan{flex:1;min-height:44px;border:0;background:none;text-align:left;font-weight:700;font-size:18px;cursor:pointer}
+.repRow .bookMenu{height:44px;font-size:16px}.bookMenu.sure{width:auto;padding:0 8px;color:var(--bad);font-weight:600;font-size:14px}
+.repNote{margin:0 8px 4px 0;font-family:"Source Serif 4",Georgia,serif;white-space:pre-line;max-height:9.5em;overflow:auto}
+.repSrc{display:flex;flex-wrap:wrap;gap:0 10px}.repSrc .link{padding:4px 0;text-align:left}
+.repLines{max-height:none}
+.repDecide{flex-direction:row;align-items:flex-start;margin-bottom:10px}
+.repDecide .mini{width:112px;flex:none}
+.repChoices{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:10px}.repChoice{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.repWhat .check{margin-top:4px;align-items:flex-start;padding:6px 0}
+.check input[type=radio]{margin-top:2px}
