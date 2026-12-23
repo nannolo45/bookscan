@@ -3,6 +3,7 @@
 //
 //   { id, name, color: 'white' | 'black', home, active, created, updated,
 //     chapters?: { [name]: { label?, off? } },
+//     games?: the last check of the reader's own games (games.js)
 //     skip?: { [posKey]: 1 }                      gaps the reader does not want to fill
 //     roots: [fen], pos: { [posKey]: { fen, play?, open?, moves: { [san]: { fen, nags, src: [{ book, title, game, note }], ev? } } } } }
 //
@@ -198,6 +199,7 @@ export function mergeRep(here, other) {
     q.play ||= p.play;
   }
   for (const r of b.roots) if (!out.roots.some(x => posKey(x) === posKey(r))) out.roots.push(r);
+  if (a.games || b.games) out.games = a.games || b.games;
   if (a.skip || b.skip) out.skip = { ...b.skip, ...a.skip };
   if (a.chapters || b.chapters) out.chapters = { ...b.chapters, ...a.chapters };
   out.home = here.home; out.active = here.active;

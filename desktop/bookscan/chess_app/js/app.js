@@ -11,7 +11,7 @@ import { exportLibrary, importLibrary, isLibrary } from './library.js';
 import { openZip } from './zip.js';
 import { openLesson, moveProgress } from './lesson.js';
 import { commentKey } from './comments.js';
-import { readPgn, decodePgn, looksLikePgn, MAX_GAMES } from './pgn.js';
+import { splitPgn, readPgn, decodePgn, looksLikePgn, MAX_GAMES } from './pgn.js';
 import { batches, tidyBatches } from './tidy.js';
 import { listFiles, readFile, titleOf as fileTitle, isSame, MAX_SIZE } from './collection.js';
 import { RepView } from './repview.js';
@@ -86,6 +86,7 @@ const reps = new RepView({
     if (!book.linked) throw new Error('There are no chess moves in it');
     return { title, games: book.games };
   },
+  splitGames: async f => splitPgn(decodePgn(new Uint8Array(await f.arrayBuffer()))).filter(g => g.moves.some(t => t.k === 'move')),
   openInBook: async (src, fen, san) => {
     const rec = src.book && await store.get(src.book).catch(() => null);
     if (!rec) return toast(`${src.title} is not on this device`);

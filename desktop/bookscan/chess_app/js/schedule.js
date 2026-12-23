@@ -85,6 +85,12 @@ export function answer(rec, id, right, now = Date.now()) {
   return rec.cards[id];
 }
 
+// A move forgotten in a real game: asked for again today. False if it was never trained
+export function bringBack(rec, id, now = Date.now()) {
+  const c = rec.cards[id]; if (!c) return false;
+  c.due = Math.min(c.due, now); rec.updated = now; return true;
+}
+
 // ---------- which line to play next ----------
 // Every line as the moves on it: [{ root, steps: [{ key, fen, san, mine, id }] }]
 export function trainingLines(rep) {

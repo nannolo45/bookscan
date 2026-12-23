@@ -7,6 +7,7 @@ import { fmtEval } from './engine.js';
 import { store } from './store.js';
 import * as R from './repertoire.js';
 import * as T from './schedule.js';
+import { checkGames, playersOf } from './games.js';
 import { RepTrainer } from './reptrain.js';
 import { OPENINGS } from '../lib/openings.js';
 
@@ -26,6 +27,7 @@ export class RepView {
     $('#repPane').addEventListener('click', e => this.paneClick(e));
     $('#repPane').addEventListener('change', e => {
       const d = e.target.dataset;
+      if (e.target.id === 'gamesIn' && e.target.files[0]) return this.openGames(e.target.files[0]);
       if (d.limit) { c.ls.set('trainLimits', { ...this.limits, [d.limit]: +e.target.value }); this.render(); }
       if (d.chapter) { T.setChapter(this.rep, d.chapter, { off: !e.target.checked }); this.render(); this.save(this.rep); }
       if (e.target.id === 'repAuto') { c.ls.set('repAuto', e.target.checked); if (e.target.checked && this.extra) this.addExtra(); } });
@@ -230,6 +232,7 @@ export class RepView {
     if (d.do === 'train') return this.startTraining(r);
     if (d.do === 'more') return this.startTraining(r, this.back, 10);
     if (d.do === 'active') { R.setActive(this.list, r); this.render(); return this.saveColor(r); }
+    if (d.game !== undefined || d.gdo !== undefined || d.gdrop !== undefined) return this.gameClick(d);
     if (d.do === 'check') return this.checkMoves();
     if (d.do === 'checkstop') { this.stopCheck(); return this.renderPane(); }
     if (d.gap) return this.goGap(R.gapsOf(r)[+d.gap]);
@@ -258,7 +261,44 @@ export class RepView {
       <h3 class="repHead">Stockfish's opinion</h3>${warn.map(k => { const p = r.pos[k], m = p.moves[p.play]; return `<div class="card repDecide">${this.c.miniBoard(p.fen, `data-key="${esc(k)}" role="button" tabindex="0" aria-label="Show on the board"`)}<div>${this.evHtml(m, p)}<div class="row"><button type="button" class="ghost small" data-keep="${esc(k)}">Keep my move</button></div></div></div>`; }).join('')}
       ${this.checking ? `<div class="trainBar"><span class="t"><i style="width:${Math.round(100 * this.checking.done / this.checking.total)}%"></i></span><span class="small">${this.checking.done} of ${this.checking.total}</span><button type="button" class="ghost small" data-do="checkstop">Stop</button></div>`
         : left ? `<p class="muted small">Stockfish can check ${left === 1 ? 'one move' : `${left} moves`} of yours for mistakes${left > 60 ? `, in about ${Math.ceil(left / 90)} minutes` : ''}. It only warns, nothing is changed.</p><button type="button" class="btn" data-do="check">Check my moves</button>`
-        : warn.length ? '' : '<p class="muted">No mistakes found in your moves.</p>'}`;
+        : warn.length ? '' : '<p class="muted">No mistakes found in your moves.</p>'}
+      ${this.gamesHtml()}`;
+  }
+  gamesHtml() {
+    const { esc } = this.c, g = this.rep.games, times = n => `${n} game${n === 1 ? '' : 's'}`;
+    const row = (x, i) => `<div class="repGame"><button type="button" data-game="${i}"><span>${esc(R.lineText(this.rep.roots[0], x.sans)) || 'Start'}</span><b>${x.kind === 'left' ? `You played ${esc(this.label(x.san, x.fen))}, not ${esc(x.play)}` : `They played ${esc(this.label(x.san, x.fen))}`}</b><small class="muted">${times(x.n)}, last ${esc(x.last)}</small></button><button type="button" class="ghost small" data-gdo="${i}">${x.kind === 'left' ? 'Repeat today' : 'Add it'}</button><button type="button" class="bookMenu" data-gdrop="${i}" aria-label="Remove from the list">✕</button></div>`;
+    const part = (kind, title) => { const l = g.items.map((x, i) => [x, i]).filter(([x]) => x.kind === kind); return l.length ? `<h4>${title}</h4>${l.slice(0, 40).map(([x, i]) => row(x, i)).join('')}${l.length > 40 ? `<p class="muted small">and ${l.length - 40} more</p>` : ''}` : ''; };
+    return `<h3 class="repHead">Your own games</h3>${g ? `<p class="small">${times(g.games)} of ${esc(g.name)} as ${this.rep.color === 'white' ? 'White' : 'Black'}, ${g.kept} followed the repertoire to the end of a line.</p>${part('left', 'Where you left it')}${part('new', 'What it does not cover')}` : '<p class="muted small">Open a PGN with games you played, to see where you left your repertoire and what it does not cover yet.</p>'}
+      <label class="btn" for="gamesIn">${g ? 'Check other games' : 'Check my games'}</label><input id="gamesIn" type="file" accept=".pgn,application/x-chess-pgn,application/vnd.chess-pgn" hidden>`;
+  }
+  async openGames(file) {
+    const { $, esc, ls, toast, openDialog, closeDialog } = this.c;
+    let games; try { games = await this.c.splitGames(file); } catch (err) { return toast(`${file.name}: ${err?.message || err}`, 6000); }
+    const names = playersOf(games); if (!names.length) return toast('There are no games with player names in this file', 5000);
+    const mine = ls.get('myNames', []), me = names.find(([n]) => mine.includes(n))?.[0] || names[0][0];
+    openDialog(`<h2>${games.length} game${games.length === 1 ? '' : 's'}</h2><form id="gForm"><label>Which player are you?<select id="gName">${names.slice(0, 200).map(([n, k]) => `<option value="${esc(n)}" ${n === me ? 'selected' : ''}>${esc(n)} (${k})</option>`).join('')}</select></label><div class="row"><button class="btn primary" type="submit">Check</button><button class="btn" data-close type="button">Cancel</button></div></form>`, { focus: false });
+    $('#gForm').onsubmit = async e => {
+      e.preventDefault();
+      const name = $('#gName').value, reps = this.list.filter(r => r === this.rep || (r.active && r.color !== this.rep.color)), said = [];
+      ls.set('myNames', [name, ...mine.filter(x => x !== name)].slice(0, 10));
+      e.target.querySelector('[type=submit]').textContent = 'Checking…'; await new Promise(r => setTimeout(r, 30));
+      for (const r of reps) { const g = checkGames(r, games, name); if (!g.games) continue; r.games = g; await this.save(r); said.push(`${r.name}: ${g.items.length} to look at`); }
+      closeDialog(); this.render(); toast(said.join(' · ') || `${name} has no games as ${this.rep.color === 'white' ? 'White' : 'Black'} in this file`, 5000);
+    };
+  }
+  gameClick(d) {
+    const r = this.rep, i = +(d.game ?? d.gdo ?? d.gdrop), x = r.games?.items[i]; if (!x) return;
+    if (d.game !== undefined) return this.goPath(r.roots[0], x.sans);
+    if (d.gdo !== undefined) {
+      if (x.kind === 'left') {
+        const id = T.cardId(x.key, r.pos[x.key]?.play), rec = this.recOf(r);
+        if (T.bringBack(rec, id)) { this.saveRec(rec); this.c.toast('It is in today\'s training'); } else this.c.toast('You have not learnt this move yet. It comes with the new ones.', 4000);
+      } else if (R.addMove(r, x.fen, x.san)) {
+        r.games.items.splice(i, 1); this.save(r); this.c.toast(`${x.san} added. Now choose your answer.`, 4000);
+        this.goPath(r.roots[0], [...x.sans, x.san]); this.engineOn = true; return this.render();
+      }
+    }
+    r.games.items.splice(i, 1); this.render(); return this.save(r);
   }
   evHtml(m, p) { const { esc } = this.c, san = Object.keys(p.moves).find(s => p.moves[s] === m); return `<p class="warn small">Stockfish prefers <b>${esc(this.label(m.ev.best, p.fen))}</b>. After ${esc(this.label(san, p.fen))} you stand at ${fmtEval({ cp: m.ev.cp })}, about ${m.ev.lost}% fewer winning chances.</p>`; }
   // One move after the other, quickly; the doubtful ones once more, slower. Goes on where it was stopped.
