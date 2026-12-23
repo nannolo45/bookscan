@@ -113,7 +113,9 @@ Claude reader; free OCR can't read piece symbols or diagrams. Then Bookscan also
 * writes `digital/lesson.json`, which **Study on a board** opens: click any move, analyse with Stockfish,
   train the book's exercises and lines, and export the games as PGN.
 
-**From your NAS** in the board's library lists every PGN in one folder of the NAS, subfolders included. Give the
+The board's library lists every PGN in one folder of the NAS, subfolders included, together with the books on this
+device. Sort by any number of things in turn, put books in folders of your own (**Select** or **⋮**) and save an order
+with its filters as a view; folders and views stay on the device and go along in a library export. Give the
 folder to the server as a volume in `docker-compose.yml` (`- /volume1/Chess:/pgn:ro`) and recreate the container.
 New files show up by themselves; a file you opened stays on the device, so it also opens without the NAS.
 

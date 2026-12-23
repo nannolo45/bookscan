@@ -148,3 +148,10 @@ test('Claude may change the layout of a comment, not its moves or words', async 
   assert.ok(!texts.includes('Something else'));
   await assert.rejects(tidyBatches(list, async () => { throw new Error('no'); }, { onBatch() { } }), /no/);
 });
+
+test('a book with a title in White has clean page titles', () => {
+  const g = (w, b) => `[Event "100 Endgames"]\n[White "${w}"]\n[Black "${b}"]\n[Result "*"]\n\n1. e4 *\n\n`;
+  const { book, blocks } = readPgn(g('Foreword', '?') + g('The relative importance', 'of the endgame') + g('Step by step', '?') + g('Position I.1', '?'), '100 Endgames');
+  assert.deepEqual(book.games.map(x => x.title), ['Foreword', 'The relative importance of the endgame', 'Step by step', 'Position I.1']);
+  assert.equal(blocks[book.games[3].head].text, 'Position I.1');
+});

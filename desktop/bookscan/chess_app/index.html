@@ -17,13 +17,15 @@
     <span>Chess book lessons</span>
   </button>
   <div id="bookTitle" class="booktitle"></div>
-  <button id="settingsBtn" class="ghost" type="button" hidden>Settings</button>
+  <button id="settingsBtn" class="ghost iconBtn" type="button" aria-label="Book settings" title="Book settings" hidden>
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>
+  </button>
 </header>
 
 <main>
   <!-- LIBRARY -->
   <section id="library" class="view">
-    <div class="hero">
+    <div id="add" class="hero">
       <div class="heroText">
         <h1>Your chess books, on a live board</h1>
         <p>Open a PGN, EPUB or PDF. Every move in the text becomes clickable, variations go into a proper move tree, Stockfish analyses any position, and the book turns into exercises and line drills. Books stay in this browser: nothing is uploaded.</p>
@@ -40,26 +42,36 @@
       <div id="heroBoard" class="heroBoard" aria-hidden="true"></div>
     </div>
     <div class="wrap">
-      <section id="nas" hidden>
-        <div class="row nasHead"><h2>From your NAS</h2><button id="nasRefresh" class="ghost small" type="button">Look again</button></div>
-        <p id="nasInfo" class="muted small"></p>
-        <input id="nasFind" type="text" placeholder="Search by name or folder" aria-label="Search the files on your NAS" hidden>
-        <div id="nasFiles" class="nasFiles"></div>
+      <section id="shelf" hidden>
+        <button id="resume" class="resume" type="button" hidden></button>
+        <div class="shelfHead"><h2>Your books</h2><button id="addBtn" class="btn primary" type="button" aria-expanded="false">Add a book</button></div>
+        <input id="find" type="search" placeholder="Search your books" aria-label="Search your books">
+        <div id="chips" class="chips"></div>
+        <div class="shelfBar">
+          <button id="sortBtn" class="ghost small" type="button"></button>
+          <button id="pickBtn" class="ghost small" type="button" aria-pressed="false">Select</button>
+          <button id="editBtn" class="ghost small" type="button" hidden>Edit</button>
+        </div>
+        <p id="shelfInfo" class="muted small"></p>
+        <div id="books"></div>
+        <div id="booksEnd"></div>
+        <div id="pickBar" class="pickBar" hidden><b id="pickNum"></b><button id="pickAll" class="ghost small" type="button">All shown</button><button id="pickFile" class="btn primary" type="button">Put in a folder</button></div>
       </section>
-      <h2>Library</h2>
-      <div id="books" class="books"></div>
-      <div class="row libTools">
-        <button id="exportLib" class="btn" type="button" data-needs-save hidden>Export library</button>
-        <label class="btn" for="importLib">Import library</label>
-        <input id="importLib" type="file" accept=".zip,application/zip" hidden>
-        <span class="muted small">A .zip of every book, diagram position and training record, to move your library to another browser or app.</span>
-      </div>
-      <h2>Find a position in all your books</h2>
-      <form id="posSearch" class="row">
-        <input id="posFen" type="text" placeholder="Paste a FEN, e.g. rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6" aria-label="FEN to search">
-        <button class="btn" type="submit">Search</button>
-      </form>
-      <div id="posResults" class="results"></div>
+      <details class="more"><summary>Find a position in the books on this device</summary>
+        <form id="posSearch" class="row">
+          <input id="posFen" type="text" placeholder="Paste a FEN" aria-label="FEN to search">
+          <button class="btn" type="submit">Search</button>
+        </form>
+        <div id="posResults" class="results"></div>
+      </details>
+      <details class="more"><summary>Move the library to another device</summary>
+        <p class="muted small">A .zip of the books on this device with their training records, and of your folders and views.</p>
+        <div class="row">
+          <button id="exportLib" class="btn" type="button" data-needs-save hidden>Export library</button>
+          <label class="btn" for="importLib">Import library</label>
+          <input id="importLib" type="file" accept=".zip,application/zip" hidden>
+        </div>
+      </details>
     </div>
   </section>
 
@@ -90,7 +102,9 @@
       </nav>
       <div id="pane-book" class="pane">
         <div class="secBar">
-          <select id="secSel" aria-label="Chapter"></select>
+          <button id="secStepPrev" class="step" type="button" aria-label="Previous section">‹</button>
+          <button id="secSel" class="contents" type="button" aria-haspopup="dialog"></button>
+          <button id="secStepNext" class="step" type="button" aria-label="Next section">›</button>
           <span id="quality" class="chip"></span>
           <button id="pageBtn" class="ghost small" type="button" hidden>Original page</button>
         </div>
@@ -98,7 +112,7 @@
         <div class="secNav"><button id="secPrev" class="btn" type="button">Previous section</button><button id="secNext" class="btn" type="button">Next section</button></div>
       </div>
       <div id="pane-moves" class="pane" hidden>
-        <div class="secBar"><select id="gameSel" aria-label="Game"></select></div>
+        <div class="secBar"><button id="gameSel" class="contents" type="button" aria-haspopup="dialog"></button></div>
         <div id="moves" class="moves"></div>
         <div id="nodeComment" class="nodeComment"></div>
         <div class="row">
@@ -112,7 +126,7 @@
   </section>
 </main>
 
-<div id="overlay" class="overlay" hidden><div class="dialog" role="dialog" aria-modal="true" id="dialog"></div></div>
+<div id="overlay" class="overlay" hidden><div class="dialog" role="dialog" aria-modal="true" id="dialog" tabindex="-1"></div></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script src="lib/jszip.min.js"></script>
