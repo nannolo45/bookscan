@@ -352,7 +352,7 @@ label.check input{width:20px;height:20px;flex:none}
 .cParts textarea:focus{border-color:var(--c)}
 .cLine{display:flex;align-items:center;gap:6px;padding:4px 4px 4px 10px;border-radius:8px;background:color-mix(in srgb,var(--c) 13%,var(--bg));border:1px solid transparent}
 .cLine.on{border-color:var(--c)}.cLine>span{flex:1;line-height:2}
-.cLine .mv{border:0;background:none;font-weight:600;padding:3px 2px}.cLine>.ghost{flex:none;min-height:38px;padding:4px 10px}
+.cLine .mv:not(.on){background:none}.cLine .mv{border:0;font-weight:600;padding:3px 2px}.cLine>.ghost{flex:none;min-height:38px;padding:4px 10px}
 @media (max-height:480px) and (orientation:portrait){.composing #study :is(.controls,.statusRow,.engineOut,.cColors){display:none}.composing #study .boardBox{width:32dvh}}
 .contentsList .noteRow{border-left:4px solid var(--c);border-radius:0 8px 8px 0;margin-bottom:6px;background:color-mix(in srgb,var(--c) 10%,var(--bg))}
 .moves .mine{color:var(--c)!important}.moves .mine.on{background:var(--c);color:var(--bg)!important}
