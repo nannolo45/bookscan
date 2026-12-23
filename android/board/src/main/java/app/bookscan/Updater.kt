@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings as AndroidSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,8 +54,14 @@ object Updater {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
 
+    private var checkedAt = 0L
+
+    /** Whether the last look for an update was more than an hour ago. */
+    fun isOld() = SystemClock.elapsedRealtime().let { checkedAt == 0L || it - checkedAt > 3_600_000 }
+
     suspend fun check() {
         if (_state.value is State.Downloading || _state.value is State.Installing) return
+        checkedAt = SystemClock.elapsedRealtime()
         _state.value = State.Checking
         _state.value = try {
             val r = fetchLatest()

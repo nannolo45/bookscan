@@ -17,6 +17,7 @@
     <span id="brandName">Chess book lessons</span>
   </button>
   <div id="bookTitle" class="booktitle"></div>
+  <button id="updHead" class="btn primary" type="button" hidden>Update</button>
   <button id="settingsBtn" class="ghost iconBtn" type="button" aria-label="Book settings" title="Book settings" hidden>
     <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>
   </button>
@@ -88,10 +89,14 @@
         </form>
         <div class="row"><button id="nasOff" class="btn" type="button">Disconnect</button></div>
       </details>
+      <details class="more" id="updates" hidden><summary>App updates</summary>
+        <p id="updText" class="small" role="status"></p>
+        <div class="row"><button id="updNow" class="btn primary" type="button" hidden>Update</button><button id="updCheck" class="btn" type="button">Look for an update</button></div>
+        <p class="muted small">The app looks for a new version when you open it. An update keeps your books, repertoires and training.</p>
+      </details>
       <details class="more" id="about" hidden><summary>About this app</summary>
         <p id="aboutText" class="small"></p>
-        <div class="row"><button id="updCheck" class="btn" type="button">Look for an update</button><button id="shareApp" class="btn" type="button">Share this app</button></div>
-        <p id="updText" class="muted small" role="status"></p>
+        <div class="row"><button id="shareApp" class="btn" type="button">Share this app</button></div>
         <p class="muted small">Contains Stockfish and chessground (GNU GPL 3), chess.js (BSD), pdf.js (Apache 2.0), JSZip (MIT), ts-fsrs (MIT) and the Lichess opening names (CC0). Source code and licences: <span id="aboutSource"></span></p>
       </details>
     </div>
