@@ -84,7 +84,7 @@ export class Trainer {
   }
   fb(html, cls = '') { const f = $('#tFb'); if (!f) return; f.className = 'feedback ' + cls; f.innerHTML = html; this.pane().scrollTop = 0; }
   btns(list) { const b = $('#tBtns'); if (!b) return; b.innerHTML = ''; for (const [label, fn, primary] of list) { const x = document.createElement('button'); x.type = 'button'; x.className = 'btn' + (primary ? ' primary' : ''); x.textContent = label; x.onclick = fn; b.appendChild(x); } }
-  note(n) { const esc = this.c.esc; const t = short(n?.comment); return t ? `<blockquote>${esc(t)}</blockquote>` : ''; }
+  note(n) { const esc = this.c.esc; return [n?.comment, n?.own].map(t => short(t)).filter(Boolean).map(t => `<blockquote>${esc(t)}</blockquote>`).join(''); }
   renderActive() { const a = this.active; if (a.type === 'ex') this.showEx(); else if (a.type === 'guess') this.guessStep(); else this.drillStep(); }
 
   // ---------- engine judging ----------
@@ -193,7 +193,7 @@ export class Trainer {
     const a = this.active; const esc = this.c.esc; const exp = a.line[a.i];
     if (!exp || a.done) return;
     if (m.san === exp.san) { this.c.setBoard(exp.fen, { last: [m.from, m.to], movable: false }); this.fb(`<b>${esc(mv(exp))}</b> is the book's move.${this.note(exp)}`, 'ok'); a.i++; a.cur = exp.fen; return this.afterBookMove(exp); }
-    const parent = exp.parent; const sib = parent.kids.find(k => k.san === m.san && !k.user);
+    const parent = exp.parent; const sib = parent.kids.find(k => k.san === m.san && (!k.user || k.mine));
     const before = a.cur;
     this.c.setBoard(c2fen(before, m), { last: [m.from, m.to], movable: false });
     if (sib) {
@@ -219,14 +219,14 @@ export class Trainer {
   next(n) { return this.active.path?.get(n) || bookNext(n); }
   // All side lines of a game to choose from; first what could have been played instead of the last move
   lines(g, node, choose) {
-    const side = sideLines(g), groups = [], main = lineText(bookLine(g.root).slice(1, 9));
-    if (!side.length) return this.c.toast('The book has no side lines in this game');
+    const side = sideLines(g), groups = [], moves = [g.root], no = b => moves.push(b) - 1, main = lineText(bookLine(g.root).slice(1, 9));
+    if (!side.length) return this.c.toast('This game has no side lines');
     const text = b => lineText(bookLine(b).slice(0, 8)), head = p => { const m = bookNext(p); return m ? `Instead of ${mv(m)}` : `After ${mv(p)}`; };
     const now = node?.parent ? side.filter(b => b.parent === node.parent && b !== node) : [];
-    if (now.length) groups.push([`Instead of ${mv(node)}, just played`, now.map(b => [b.id, text(b)])]);
-    groups.push(['Main line', [[g.root.id, main]]]);
-    for (const b of side) { const h = head(b.parent); if (groups.at(-1).at === b.parent) groups.at(-1)[1].push([b.id, text(b)]); else { const x = [h, [[b.id, text(b)]]]; x.at = b.parent; groups.push(x); } }
-    this.c.contents('Choose a line', groups, null, id => choose(g.byId.get(id)));
+    if (now.length) groups.push([`Instead of ${mv(node)}, just played`, now.map(b => [no(b), text(b)])]);
+    groups.push(['Main line', [[0, main]]]);
+    for (const b of side) { const h = head(b.parent); if (groups.at(-1).at === b.parent) groups.at(-1)[1].push([no(b), text(b)]); else { const x = [h, [[no(b), text(b)]]]; x.at = b.parent; groups.push(x); } }
+    this.c.contents('Choose a line', groups, null, i => choose(moves[i]));
   }
   // Goes on with the line that starts with move b. whole: from the start of the game, otherwise from where it branches off
   follow(b, whole = false) {
@@ -298,12 +298,12 @@ export class Trainer {
     const a = this.active; const esc = this.c.esc; const exp = this.next(a.node), node = a.node;
     if (m.san === exp.san) return this.guessReveal(a.tries ? 1 : 2, `<b>${esc(mv(exp))}</b> ✓ +${a.tries ? 1 : 2}`);
     a.tries++;
-    const sib = node.kids.find(k => k.san === m.san && !k.user);
+    const sib = node.kids.find(k => k.san === m.san && (!k.user || k.mine));
     const before = node.fen;
     this.c.setBoard(c2fen(before, m), { last: [m.from, m.to], movable: false });
     const again = () => { this.t = setTimeout(() => { if (this.active === a && a.node === node) this.c.setBoard(before, { movable: a.side }); }, 900); };
     if (sib) {
-      this.fb(`The book looks at <b>${esc(mv(sib))}${esc(sib.nags.map(x => NAG_TEXT[x] || '').join(''))}</b> too, but it is not the move of this line. Follow it, or try again.${this.note(sib)}`, 'no');
+      this.fb(`${sib.user ? 'You kept' : 'The book looks at'} <b>${esc(mv(sib))}${esc(sib.nags.map(x => NAG_TEXT[x] || '').join(''))}</b> too, but it is not the move of this line. Follow it, or try again.${this.note(sib)}`, 'no');
       this.guessBtns([[`Follow ${sib.san}`, () => this.follow(sib)]]);
       return again();
     }
@@ -328,8 +328,10 @@ export class Trainer {
   drillKids(n) {
     const p = this.active.path?.get(n); if (p) return [p];
     const kids = bookKids(n);
-    return sideOf(n.fen) !== this.active.side && !this.active.path && this.c.ls.get('drillNotes', false) ? [...kids, ...n.kids.filter(k => !k.user && !kids.includes(k))] : kids;
+    return sideOf(n.fen) !== this.active.side && !this.active.path && this.c.ls.get('drillNotes', false) ? [...kids, ...n.kids.filter(k => (!k.user || k.mine) && !kids.includes(k))] : kids;
   }
+  // How well a move is known. The reader's own lines have no lasting number, so they are not counted
+  drillRec(k) { const r = { box: 0, seen: 0 }; return k.user ? r : this.prog().drill[this.active.g.id + ':' + k.id] ||= r; }
   drillStep() {
     const a = this.active; const esc = this.c.esc;
     if (!$('#tPrompt')) this.shell('Drill the lines', a.g.title);
@@ -347,7 +349,7 @@ export class Trainer {
       const w = kids.map((k, i) => { const r = pr.drill[a.g.id + ':' + k.id]; return (i === 0 ? 2 : 1) / (1 + (r?.seen || 0)) * (r && r.box === 0 ? 3 : 1); });
       let x = Math.random() * w.reduce((s, v) => s + v, 0), pick = kids[0];
       for (let i = 0; i < kids.length; i++) { x -= w[i]; if (x <= 0) { pick = kids[i]; break; } }
-      const r = pr.drill[a.g.id + ':' + pick.id] ||= { box: 0, seen: 0 }; r.seen++;
+      const r = this.drillRec(pick); r.seen++;
       const play = () => { if (this.active !== a) return; a.node = pick; this.c.setBoard(pick.fen, { last: ft(pick), movable: false }); this.drillStep(); };
       if (this.auto || !a.said) this.t = setTimeout(play, 500);
       else this.btns([...this.linesBtn(), ['Continue', () => { a.said = ''; play(); }, true]]);
@@ -361,12 +363,12 @@ export class Trainer {
   }
   drillRestart() { const a = this.active; clearTimeout(this.t); a.node = a.g.root; a.said = ''; this.c.setBoard(a.g.root.fen, { movable: false }); this.drillStep(); }
   drillMove(m) {
-    const a = this.active; const esc = this.c.esc; const pr = this.prog();
+    const a = this.active; const esc = this.c.esc;
     const kids = this.drillKids(a.node);
     const good = kids.filter(k => !k.nags.some(x => x === 2 || x === 4 || x === 6)), ok = good.length || !a.path ? good : kids;
     const hit = ok.find(k => k.san === m.san);
     if (hit) {
-      const r = pr.drill[a.g.id + ':' + hit.id] ||= { box: 0, seen: 0 }; r.seen++;
+      const r = this.drillRec(hit); r.seen++;
       if (!a.missedHere) { r.box = Math.min(5, r.box + 1); a.good++; } else r.box = 0;
       this.c.saveProgress().catch(() => { });
       a.node = hit;
@@ -378,9 +380,9 @@ export class Trainer {
     }
     a.misses++; a.missedHere = true;
     const want = ok[0] || kids[0];
-    const r = pr.drill[a.g.id + ':' + want.id] ||= { box: 0, seen: 0 }; r.box = 0; this.c.saveProgress().catch(() => { });
-    const other = a.node.kids.find(k => k.san === m.san && !k.user), bad = other && kids.includes(other);
-    this.fb(bad ? `The book marks <b>${esc(mv(other))}${esc(other.nags.map(x => NAG_TEXT[x]).join(''))}</b> as dubious.${this.note(other)} Try again.` : `${other ? `<b>${esc(m.san)}</b> is a side line in the book.` : 'Not in the book.'} The book plays <b>${esc(mv(want))}</b>${ok.length > 1 ? ` (or ${ok.slice(1).map(k => esc(k.san)).join(', ')})` : ''}. Play it on the board.`, 'no');
+    this.drillRec(want).box = 0; this.c.saveProgress().catch(() => { });
+    const other = a.node.kids.find(k => k.san === m.san && (!k.user || k.mine)), bad = other && kids.includes(other);
+    this.fb(bad ? `The book marks <b>${esc(mv(other))}${esc(other.nags.map(x => NAG_TEXT[x]).join(''))}</b> as dubious.${this.note(other)} Try again.` : `${other ? `<b>${esc(m.san)}</b> is a side line${other.user ? ' of yours' : ' in the book'}.` : 'Not in the book.'} The book plays <b>${esc(mv(want))}</b>${ok.length > 1 ? ` (or ${ok.slice(1).map(k => esc(k.san)).join(', ')})` : ''}. Play it on the board.`, 'no');
     if (other && !bad) this.btns([[`Follow ${other.san}`, () => this.follow(other)], ...this.linesBtn()]);
     const f = ft(want);
     this.c.setBoard(a.node.fen, { last: a.node.parent ? ft(a.node) : undefined, movable: a.side, shapes: f ? [{ orig: f[0], dest: f[1], brush: 'green' }] : [] });

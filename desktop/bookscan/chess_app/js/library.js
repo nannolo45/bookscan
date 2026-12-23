@@ -7,6 +7,7 @@ import { store } from './store.js';
 import { mergeShelf } from './shelf.js';
 import { repToPgn, mergeRep, checkRep } from './repertoire.js';
 import { mergeRecord, checkRecord } from './schedule.js';
+import { joinNotes } from './notes.js';
 import { ZipWriter, openZip } from './zip.js';
 
 export const FORMAT = 'chess-book-lessons-library';
@@ -66,7 +67,10 @@ export async function importLibrary(zip, onProgress = () => { }, shelf = null) {
     if (files.pdf && zip.has(files.pdf)) rec.pdfData = await zip.bytes(files.pdf);
     if (files.pgn) rec.pgn = await zip.text(files.pgn);
     await store.put(rec);
-    if (files.progress && zip.has(files.progress)) await store.saveProgress({ ...JSON.parse(await zip.text(files.progress)), id: m.id });
+    if (files.progress && zip.has(files.progress)) {
+      const p = JSON.parse(await zip.text(files.progress)), notes = joinNotes((await store.progress(m.id)).notes, p.notes);
+      await store.saveProgress({ ...p, id: m.id, ...(notes.length ? { notes } : {}) });
+    }
     done++;
   }
   const here = new Map((await store.reps()).map(r => [r.id, r]));

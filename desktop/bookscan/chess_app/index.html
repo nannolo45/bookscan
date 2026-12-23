@@ -120,7 +120,8 @@
         <button type="button" id="peekClose" aria-label="Hide the board">✕</button>
         <button type="button" id="engineBtn" class="toggle" aria-pressed="false">Engine</button>
       </div>
-      <div class="statusRow"><div id="status" class="status"></div><button id="repAdd" class="ghost small" type="button">+ Repertoire</button></div>
+      <div class="statusRow"><div id="status" class="status"></div><button id="noteBtn" class="ghost small" type="button" aria-label="Write a note on this move" title="Write a note on this move">✎</button><button id="repAdd" class="ghost small" type="button">+ Repertoire</button></div>
+      <div id="mine" class="mineBar" hidden><span id="mineText"></span><button id="mineKeep" class="btn primary" type="button">Keep</button><button id="mineNote" class="btn" type="button">Note</button><button id="mineDrop" class="btn" type="button">Discard</button></div>
       <div id="engineOut" class="engineOut" hidden></div>
       <div id="alsoIn" class="alsoIn"></div>
     </div>
@@ -145,7 +146,7 @@
         <div class="secNav"><button id="secPrev" class="btn" type="button">Previous section</button><button id="secNext" class="btn" type="button">Next section</button></div>
       </div>
       <div id="pane-moves" class="pane" hidden>
-        <div class="secBar"><button id="gameSel" class="contents" type="button" aria-haspopup="dialog"></button></div>
+        <div class="secBar"><button id="gameSel" class="contents" type="button" aria-haspopup="dialog"></button><button id="myNotes" class="ghost small" type="button" hidden></button></div>
         <div id="moves" class="moves"></div>
         <div id="nodeComment" class="nodeComment"></div>
         <div class="row">

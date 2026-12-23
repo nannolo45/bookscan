@@ -8,6 +8,7 @@ import { store } from './store.js';
 import { SAMPLE, SAMPLE_TITLE, textToBlocks } from './sample.js';
 import { Trainer } from './trainer.js';
 import { platform } from './platform.js';
+import * as notes from './notes.js';
 import { exportLibrary, importLibrary, isLibrary } from './library.js';
 import { openZip } from './zip.js';
 import { openLesson, moveProgress } from './lesson.js';
@@ -70,13 +71,16 @@ function onBoardMove(orig, dest) {
   if (!S.node) return;
   const c = new Chess(S.node.fen);
   let m; try { m = c.move({ from: orig, to: dest, promotion: 'q' }); } catch { setBoard(S.node.fen, { last: lastOf(S.node) }); return; }
-  let child = S.node.kids.find(k => k.san === m.san);
-  if (!child) {
-    child = { id: 'u' + (++S.uid), parent: S.node, san: m.san, fen: c.fen(), ply: S.node.ply + 1, nags: [], comment: '', kids: [], user: true, refs: [], ft: [m.from, m.to] };
-    S.node.kids.push(child); S.g.byId.set(child.id, child);
-  }
-  goTo(S.g, child, { follow: true });
+  goTo(S.g, S.node.kids.find(k => k.san === m.san) || addMove(S.g, S.node, m.san), { follow: true });
 }
+// A move of the reader's own. It is gone with the page unless it is kept (notes.js)
+function addMove(g, parent, san) {
+  const c = new Chess(parent.fen); let m; try { m = c.move(san); } catch { return null; }
+  const n = { id: 'u' + (++S.uid), parent, san: m.san, fen: c.fen(), ply: parent.ply + 1, nags: [], comment: '', kids: [], user: true, refs: [], ft: [m.from, m.to] };
+  parent.kids.push(n); g.byId.set(n.id, n);
+  return n;
+}
+const nodeId = v => /^u/.test(v) ? v : +v;
 
 // ---------- repertoires ----------
 const reps = new RepView({
@@ -665,6 +669,7 @@ async function openBook(id, rec, P) {
   S.P = P || parse(rec);
   S.ex = makeExercises(S.P);
   S.progress = await store.progress(rec.id).catch(() => ({ id: rec.id, ex: {}, drill: {}, guess: {} }));
+  placeNotes();
   S.sections = buildSections(rec.blocks, rec.kind === 'pgn');
   rec.opened = Date.now();
   store.putMeta((({ blocks, pdfData, pgn, tidy, ...m }) => ({ ...m, blockCount: blocks.length }))(rec)).catch(() => { });
@@ -778,7 +783,7 @@ function renderSection() {
   if (!S.rec) return;
   const s = S.sections[S.sec] || S.sections[0]; if (!s) { $('#text').innerHTML = ''; return; }
   let h = '';
-  for (let i = s.start; i < s.end; i++) h += blockHtml(S.rec.blocks[i], i);
+  for (let i = s.start; i < s.end; i++) h += blockHtml(S.rec.blocks[i], i) + notesHtml(i);
   $('#text').innerHTML = h;
   $('#secSel').textContent = s.title;
   $('#secPrev').disabled = $('#secStepPrev').disabled = S.sec === 0; $('#secNext').disabled = $('#secStepNext').disabled = S.sec >= S.sections.length - 1;
@@ -803,7 +808,7 @@ function markText(scroll) {
 $('#text').addEventListener('click', async e => {
   const mv = e.target.closest('.mv[data-n]');
   if (mv) {
-    const g = S.P.games[+mv.dataset.g]; const n = g?.byId.get(+mv.dataset.n); if (!n) return;
+    const g = S.P.games[+mv.dataset.g]; const n = g?.byId.get(nodeId(mv.dataset.n)); if (!n) return;
     goTo(g, n, { follow: false }); peek(mv);
     if (mv.dataset.threat) { const th = JSON.parse(mv.dataset.threat); cg.setAutoShapes(th.map(([o, d], i) => ({ orig: o, dest: d, brush: i ? 'paleRed' : 'red' }))); setStatus(`Idea: <b>${esc(mv.textContent)}</b> (a threat, not a move played)`); }
     return;
@@ -890,7 +895,7 @@ async function reparse() {
   const keep = S.g && S.node ? { g: S.g.id, path: pathTo(S.node).map(n => n.san) } : null;
   await saveRec(S.rec);
   const before = S.P;
-  S.P = parse(S.rec); moveProgress(before, S.P, S.progress); store.saveProgress(S.progress).catch(() => { }); S.ex = makeExercises(S.P);
+  S.P = parse(S.rec); moveProgress(before, S.P, S.progress); store.saveProgress(S.progress).catch(() => { }); S.ex = makeExercises(S.P); placeNotes();
   $('#quality').textContent = `${S.P.games.length} games · ${S.P.linked} moves${S.P.unlinked ? ` · ${S.P.unlinked} unplaced` : ''}`;
   renderSection();
   const g = keep && S.P.games[keep.g];
@@ -921,11 +926,11 @@ function goTo(g, n, { follow = true } = {}) {
   if (!(S.tab === 'train' && trainer.active)) setBoard(n.fen, { last: lastOf(n) });
   markText(follow);
   renderMoves();
-  renderStatus(); reps.mark(n);
+  renderStatus(); renderMine(); reps.mark(n);
   analyse();
   savePos();
 }
-function savePos() { if (S.rec && S.g && S.g.id >= 0) ls.set('pos:' + S.rec.id, { g: S.g.id, n: typeof S.node.id === 'number' ? S.node.id : S.g.root.id, sec: S.sec, title: S.sections[S.sec]?.title }); }
+function savePos() { if (S.rec && S.g && S.g.id >= 0) ls.set('pos:' + S.rec.id, { g: S.g.id, n: notes.bookMove(S.node).id, sec: S.sec, title: S.sections[S.sec]?.title }); }
 function moveLabel(n) { const p = n.ply - 1; const num = Math.floor(p / 2) + 1; return (p % 2 === 0 ? num + '.' : num + '...') + n.san + n.nags.map(x => NAG_TEXT[x] || '').join(''); }
 function renderStatus() {
   const n = S.node; if (!n) return;
@@ -964,7 +969,7 @@ function renderMoves() {
   const mv = (n, force) => {
     const p = n.ply - 1, num = Math.floor(p / 2) + 1;
     const lbl = p % 2 === 0 ? `<span class="n">${num}.</span>` : force ? `<span class="n">${num}...</span>` : '';
-    return `${lbl}<span class="mv${n === cur ? ' on' : ''}${n.user ? ' user' : ''}" data-n="${n.id}">${esc(n.san)}${n.nags.map(x => esc(NAG_TEXT[x] || '')).join('')}</span> `;
+    return `${lbl}<span class="mv${n === cur ? ' on' : ''}${n.user ? n.mine ? ' mine' : ' user' : ''}" data-n="${n.id}">${esc(n.san)}${n.nags.map(x => esc(NAG_TEXT[x] || '')).join('')}</span> ${n.own ? `<span class="own">${esc(n.own)}</span> ` : ''}`;
   };
   const others = (p, but, depth) => p.kids.filter(k => k !== but).map(v => `<span class="var">${line(v, depth + 1)}</span>`).join('');
   const line = (n, depth) => {
@@ -985,8 +990,61 @@ function renderMoves() {
   const c = cur?.comment;
   $('#nodeComment').textContent = c || ''; $('#nodeComment').classList.toggle('has', !!c);
 }
-$('#moves').addEventListener('click', e => { const m = e.target.closest('.mv[data-n]'); if (!m) return; const id = /^u/.test(m.dataset.n) ? m.dataset.n : +m.dataset.n; const n = S.g.byId.get(id); if (n) goTo(S.g, n, { follow: false }); });
+$('#moves').addEventListener('click', e => { const m = e.target.closest('.mv[data-n]'); if (!m) return; const n = S.g.byId.get(nodeId(m.dataset.n)); if (n) goTo(S.g, n, { follow: false }); });
 $('#gameSel').onclick = () => contentsDialog('Games', gameGroups(), S.g?.id, id => goTo(S.P.games[id], S.P.games[id].root));
+
+// ---------- the reader's own lines and notes ----------
+function placeNotes() { S.notes = notes.placeNotes(S.P, S.progress.notes, addMove); }
+// After a change: shown in the text and the moves, and stored with the book
+function saveNotes(list) {
+  S.progress.notes = list; placeNotes();
+  store.saveProgress(S.progress).catch(() => toast('The note could not be stored', 5000));
+  const pane = $('#pane-book'), at = pane.scrollTop; renderSection(); pane.scrollTop = at;
+  renderMoves(); renderMine();
+}
+const myNotes = () => S.progress.notes || [];
+function renderMine() {
+  const n = S.node, own = S.g.id >= 0 && n.user, box = $('#mine');
+  box.hidden = !own; $('#noteBtn').hidden = S.g.id < 0 || own;
+  $('#noteBtn').classList.toggle('in', !!n.own);
+  if (own) { $('#mineText').textContent = n.mine ? n.own || 'Your own line' : 'Not kept'; $('#mineKeep').hidden = n.mine; $('#mineDrop').textContent = n.mine ? 'Remove' : 'Discard'; }
+  $('#myNotes').hidden = !myNotes().length; $('#myNotes').textContent = `My notes (${myNotes().length})`;
+}
+// The notes that belong under a paragraph: at the last move of the book they hang on
+function notesHtml(bi) {
+  const here = (S.notes || []).filter(({ g, n, e }) => {
+    const b = notes.bookMove(n); if ((b.parent ? b.refs[0] : g.head) !== bi) return false;
+    return e.text || !S.notes.some(o => o.n !== n && o.g === g && pathTo(o.n).includes(n));
+  });
+  return here.map(({ g, n }) => {
+    const line = pathTo(n).filter(x => x.user), from = line[0]?.parent, moves = line.length ? line : n.parent ? [n] : [];
+    return `<aside class="myNote">${from?.parent ? `<span class="muted">After ${esc(moveLabel(from))}: </span>` : ''}${moves.map((x, i) => `${x.ply % 2 ? `${(x.ply + 1) / 2}.` : i ? '' : `${x.ply / 2}...`}<span class="mv" data-g="${g.id}" data-n="${x.id}">${esc(x.san)}</span>`).join(' ')}${n.own ? `<p>${esc(n.own)}</p>` : ''}</aside>`;
+  }).join('');
+}
+$('#mineKeep').onclick = () => { saveNotes(notes.keep(myNotes(), S.g, S.node)); toast('Kept in the text and under Moves'); };
+$('#mineDrop').onclick = () => {
+  const go = () => { const { list, back } = notes.drop(myNotes(), S.g, S.node); if (list !== myNotes()) saveNotes(list); goTo(S.g, back, { follow: true }); };
+  if (!S.node.mine) return go();
+  openDialog(`<h2>Remove your line?</h2><p>From <b>${esc(moveLabel(S.node))}</b> on, with its notes.</p><div class="row"><button id="mineYes" class="btn primary" type="button">Remove</button><button class="btn" data-close type="button">Cancel</button></div>`);
+  $('#mineYes').onclick = () => { closeDialog(); go(); };
+};
+$('#noteBtn').onclick = $('#mineNote').onclick = () => {
+  const g = S.g, n = S.node;
+  openDialog(`<h2>${n.parent ? `Your note on ${esc(moveLabel(n))}` : 'Your note on this game'}</h2><textarea id="noteText" rows="5" aria-label="Your note" placeholder="What do you want to remember here?">${esc(n.own || '')}</textarea>
+    <div class="row"><button id="noteOk" class="btn primary" type="button">Save</button>${n.own ? '<button id="noteDel" class="btn" type="button">Delete note</button>' : ''}<button class="btn" data-close type="button">Cancel</button></div>`, { focus: false });
+  $('#noteText').focus();
+  $('#noteOk').onclick = () => { const t = $('#noteText').value; closeDialog(); if (t.trim() || n.own) saveNotes(notes.write(myNotes(), g, n, t)); };
+  if ($('#noteDel')) $('#noteDel').onclick = () => { closeDialog(); saveNotes(notes.write(myNotes(), g, n, '')); };
+};
+$('#myNotes').onclick = () => {
+  const groups = [], placed = new Map(S.notes.map(x => [x.e, x]));
+  myNotes().forEach((e, i) => {
+    const x = placed.get(e), own = x && pathTo(x.n).filter(k => k.user), line = x ? (own.length ? own : x.n.parent ? [x.n] : []).map((k, j) => j && k.ply % 2 === 0 ? k.san : moveLabel(k)).join(' ') : e.sans.slice(-4).join(' ') + ' (no longer in this book)';
+    let gr = groups.find(y => y[0] === e.game); if (!gr) groups.push(gr = [e.game, []]);
+    gr[1].push([i, [line, e.text].filter(Boolean).join(': ')]);
+  });
+  contentsDialog('My notes', groups, null, i => { const x = placed.get(myNotes()[i]); if (x) goTo(x.g, x.n, { follow: true }); else toast('The book has changed: this move is no longer in it', 5000); });
+};
 
 // ---------- PGN ----------
 async function copy(text, what) { try { await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { openDialog(`<h2>${esc(what)}</h2><textarea readonly>${esc(text)}</textarea><div class="row"><button class="btn" data-close type="button">Close</button></div>`); } }
@@ -1021,12 +1079,7 @@ const panel = new Analysis({
   // a tapped move: the line up to it goes on the board
   onPick: sans => {
     let n = S.node;
-    for (const san of sans) {
-      const c = new Chess(n.fen); let mv; try { mv = c.move(san); } catch { break; }
-      let child = n.kids.find(k => k.san === mv.san);
-      if (!child) { child = { id: 'u' + (++S.uid), parent: n, san: mv.san, fen: c.fen(), ply: n.ply + 1, nags: [], comment: '', kids: [], user: true, refs: [], ft: [mv.from, mv.to] }; n.kids.push(child); S.g.byId.set(child.id, child); }
-      n = child;
-    }
+    for (const san of sans) { const next = n.kids.find(k => k.san === san) || addMove(S.g, n, san); if (!next) break; n = next; }
     goTo(S.g, n, { follow: true });
   }
 });
