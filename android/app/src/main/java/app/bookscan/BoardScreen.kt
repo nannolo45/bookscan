@@ -22,12 +22,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewAssetLoader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 /**
  * The board view (desktop/bookscan/chess_app, packed into the APK) showing one scanned
@@ -37,12 +43,13 @@ import java.io.File
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun BoardScreen(book: Book?, onClose: () -> Unit) {
+fun BoardScreen(book: Book?, tidy: (suspend (String) -> String)?, onClose: () -> Unit) {
     val dark = LocalPalette.current.paper.luminance() < 0.5f
     var pick by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         pick?.onReceiveValue(uris.toTypedArray()); pick = null
     }
+    val scope = rememberCoroutineScope()
     BackHandler { onClose() }
     AndroidView(
         modifier = Modifier.fillMaxSize().systemBarsPadding(),
@@ -54,7 +61,7 @@ fun BoardScreen(book: Book?, onClose: () -> Unit) {
             WebView(ctx).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-                addJavascriptInterface(BoardHost(ctx), "BookscanHost")
+                addJavascriptInterface(BoardHost(ctx, this, scope, tidy), "BookscanHost")
                 webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                         loader.shouldInterceptRequest(request.url)
@@ -78,6 +85,7 @@ fun BoardScreen(book: Book?, onClose: () -> Unit) {
                             .appendQueryParameter("pages", "/book/${book.id}/pages/{nnnn}.jpg")
                     }
                     .appendQueryParameter("theme", if (dark) "dark" else "light")
+                    .apply { if (tidy != null) appendQueryParameter("claude", "1") }
                     .build().toString())
             }
         },
@@ -85,8 +93,25 @@ fun BoardScreen(book: Book?, onClose: () -> Unit) {
     )
 }
 
-/** Called by the page (js/host.js) to hand over a file such as the book's PGN: opens the share sheet. */
-class BoardHost(private val context: Context) {
+/** Called by the page (js/host.js). */
+class BoardHost(
+    private val context: Context,
+    private val page: WebView,
+    private val scope: CoroutineScope,
+    private val tidyWith: (suspend (String) -> String)?,
+) {
+    /** Claude tidies PGN comments on the server; the answer goes back through bookscanAnswer(). */
+    @JavascriptInterface
+    fun tidy(id: Int, json: String) {
+        scope.launch {  // on the main thread, and gone with the screen
+            val (ok, text) = try {
+                true to (tidyWith ?: throw IOException("Pair with your server and choose a Claude reader first."))(json)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { false to (e.message ?: "No answer") }
+            page.evaluateJavascript("bookscanAnswer($id, $ok, ${JSONObject.quote(text)})", null)
+        }
+    }
+
+    /** Hands over a file such as the book's PGN: opens the share sheet. */
     @JavascriptInterface
     fun save(name: String, base64: String, @Suppress("UNUSED_PARAMETER") mime: String) {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }

@@ -1,6 +1,6 @@
 // Training built from the book: exercises, guess-the-move, and line drills.
 import { Chess } from '../lib/chess.js';
-import { mainline, NAG_TEXT } from './parser.js';
+import { mainline, nextOf, NAG_TEXT } from './parser.js';
 
 const DAY = 86400000;
 const GAPS = [0, 1, 3, 7, 16, 35]; // days, by box
@@ -216,7 +216,7 @@ export class Trainer {
     if (!$('#tPrompt')) this.shell('Guess the move', a.g.title);
     $('#tScore').textContent = a.max ? `Score ${a.score} of ${a.max} (${Math.round(100 * a.score / a.max)}%)` : '';
     const n = a.node;
-    if (!n.kids.length) {
+    if (!nextOf(n)) {
       const pct = a.max ? Math.round(100 * a.score / a.max) : 0;
       const pr = this.prog(); pr.guess[a.g.id] = Math.max(pr.guess[a.g.id] || 0, pct); this.c.saveProgress().catch(() => { });
       $('#tPrompt').textContent = `Game over: ${pct}%`;
@@ -225,7 +225,7 @@ export class Trainer {
       return;
     }
     if (sideOf(n.fen) !== a.side) {
-      const next = n.kids[0];
+      const next = nextOf(n);
       this.c.setBoard(n.fen, { last: n.parent ? ft(n) : undefined, movable: false });
       this.t = setTimeout(() => { if (this.active !== a) return; a.node = next; this.c.setBoard(next.fen, { last: ft(next), movable: false }); this.guessStep(); }, 600);
       return;
@@ -237,7 +237,7 @@ export class Trainer {
     this.btns([['Show the move', () => this.guessReveal(0), false]]);
   }
   guessReveal(points, msg = '') {
-    const a = this.active; const esc = this.c.esc; const exp = a.node.kids[0];
+    const a = this.active; const esc = this.c.esc; const exp = nextOf(a.node);
     a.score += points; a.max += 2;
     a.node = exp;
     this.c.setBoard(exp.fen, { last: ft(exp), movable: false });
@@ -246,7 +246,7 @@ export class Trainer {
     $('#tScore').textContent = `Score ${a.score} of ${a.max} (${Math.round(100 * a.score / a.max)}%)`;
   }
   async guessMove(m) {
-    const a = this.active; const esc = this.c.esc; const exp = a.node.kids[0];
+    const a = this.active; const esc = this.c.esc; const exp = nextOf(a.node);
     if (m.san === exp.san) return this.guessReveal(a.tries ? 1 : 2, `<b>${esc(mv(exp))}</b>: the book's move. +${a.tries ? 1 : 2}`);
     a.tries++;
     const sib = a.node.kids.find(k => k.san === m.san);
@@ -269,7 +269,7 @@ export class Trainer {
     this.shell('Drill the lines', g.title);
     this.drillStep();
   }
-  bookKids(n) { return n.kids.filter(k => !k.user); }
+  bookKids(n) { return n.kids.filter(k => !k.user && !k.note); }
   drillStep() {
     const a = this.active; const esc = this.c.esc;
     if (!$('#tPrompt')) this.shell('Drill the lines', a.g.title);

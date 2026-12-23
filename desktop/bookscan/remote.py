@@ -49,6 +49,12 @@ class Remote:
     def ping(self) -> dict:
         return json.loads(self._req("GET", "/api/ping", timeout=10))
 
+    def tidy(self, items: list[dict], reader: str) -> list[dict]:
+        if not self.ping().get("tidy"):
+            raise RemoteError("Your server is too old to tidy PGN files. Update it (recreate the container), then try again.")
+        body = json.dumps({"comments": items, "reader": reader}).encode()
+        return json.loads(self._req("POST", "/api/tidy", body, "application/json", timeout=660))["comments"]
+
     def digitize(self, photos: list[Path], out_dir: Path, title: str, lang: str, log=print,
                  reader: str = "ocr", kind: str = "general") -> dict[str, Path]:
         if kind != "general" and kind not in self.ping().get("kinds", []):

@@ -180,7 +180,7 @@ def ping():
     # "claude": this server can let Claude read the words (it has an API key)
     # "claude_code": Claude Code is installed here (reads with the owner's Claude plan once signed in)
     return jsonify(app="bookscan", version=__version__, engine=engine,
-                   kinds=["general", "chess"],
+                   kinds=["general", "chess"], tidy=True,
                    claude=bool(os.environ.get("ANTHROPIC_API_KEY")), claude_code=bool(find_claude_code()))
 
 
@@ -205,6 +205,23 @@ def check_claude():
     key = os.environ.get("ANTHROPIC_API_KEY")
     err = check_key(key) if key else "The server has no ANTHROPIC_API_KEY (set it in docker-compose.yml)."
     return jsonify(ok=err is None, message=err or "The server's API key works.")
+
+
+@app.post("/api/tidy")
+def tidy():
+    """The board view on the phone: Claude restores the layout of some PGN comments."""
+    from .claude_reader import clean_comments, tidy_comments
+    data = request.get_json(silent=True) or {}
+    try:
+        items = clean_comments(data)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    reader = "claude" if data.get("reader") == "claude" else "claude-code"
+    try:
+        return jsonify(comments=tidy_comments(items, reader, os.environ.get("ANTHROPIC_API_KEY") or None))
+    except Exception as e:
+        print(f"Tidying PGN comments failed: {e}", flush=True)
+        return jsonify(error=str(e)[:200]), 502
 
 
 @app.post("/api/jobs")

@@ -99,7 +99,7 @@ body.drag::after{content:"Drop your EPUB or PDF";position:fixed;inset:12px;borde
 figure{margin:12px 0 18px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
 figure img{max-width:min(100%,360px);border-radius:4px;background:#fff}
 figure .row{gap:6px}
-.mini{width:min(100%,300px);aspect-ratio:1;position:relative;cursor:pointer;border-radius:3px;overflow:hidden}
+.mini{isolation:isolate;width:min(100%,300px);aspect-ratio:1;position:relative;cursor:pointer;border-radius:3px;overflow:hidden}
 .mini cg-board{position:absolute;inset:0}
 .mini piece{position:absolute;width:12.5%;height:12.5%;background-size:cover}
 .mini.on{outline:3px solid var(--accent);outline-offset:2px}
@@ -162,3 +162,11 @@ figure .row{gap:6px}
 
 figure.doubt .mini{outline:2px dashed var(--warn);outline-offset:2px}
 #backLink{text-decoration:none;color:inherit;white-space:nowrap}
+
+/* the text of a PGN: the game's own moves stand out, comments read like a book */
+.booktext p.line{font-size:18px;margin:.9em 0 .5em}
+.booktext p.var,.booktext p.li{margin-left:14px;padding-left:12px;border-left:2px solid var(--line)}
+.booktext p.quote{margin:1em 0;padding:4px 0 4px 16px;border-left:3px solid var(--accent);font-style:italic}
+.booktext .mv:not(.ml):not(.bad):not(.threat):not(.on){color:var(--accent)}
+.check{display:flex;gap:10px;align-items:center;margin-top:14px;min-height:44px;cursor:pointer}
+.check input{width:20px;height:20px;flex:none}
