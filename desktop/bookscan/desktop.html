@@ -182,13 +182,14 @@ function render() {
       <div class="toolbar">
         <button class="btn primary" onclick="newBook('folder')">${I.folder} New book from a folder of photos</button>
         <button class="btn" onclick="newBook('files')">${I.photos} New book from photos</button>
+        <button class="btn" title="Open PGN files and earlier chess books, analyse and train" onclick="openChess()">♞ Chess board</button>
       </div>
       <div class="label">Your books</div>
       ${S.books.length ? `<div class="grid-books">${S.books.map(b => `
         <button class="card book" onclick="openBook('${b.id}')">
           <span class="cover" style="${b.pages.length ? `background-image:url('/api/books/${b.id}/thumb/${b.pages[0]}')` : ''}"></span>
           <span><b>${esc(b.title)}</b><span class="muted">${b.pages.length} pages · ${b.running ? 'Digitizing…' : b.done ? 'Ready to read' : 'Not digitized yet'}</span>
-          ${b.done ? `<span class="tags">${Object.keys(b.files).filter(k => k !== 'md').map(k => `<span class="tag">${k.toUpperCase()}</span>`).join('')}</span>` : ''}</span>
+          ${b.done ? `<span class="tags">${Object.keys(b.files).filter(k => !['md', 'pages', 'lesson'].includes(k)).map(k => `<span class="tag">${k.toUpperCase()}</span>`).join('')}</span>` : ''}</span>
         </button>`).join('')}</div>` : `<div class="card empty">No books yet. Start with the button above.</div>`}
       <p class="muted" style="margin-top:28px">Books are kept in ${esc(S.folder)}</p>`;
   } else if (v.name === 'book') {
@@ -205,10 +206,15 @@ function render() {
         <select aria-label="Language" onchange="setLang(this.value)">${Object.entries(S.langs).map(([k, n]) => `<option value="${k}" ${k === b.lang ? 'selected' : ''}>${n}</option>`).join('')}</select>
         <select aria-label="How to read the words" title="How to read the words" onchange="setReader(this.value)">
           ${READERS.map(([k, n]) => `<option value="${k}" ${b.reader === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        <select aria-label="Kind of book" title="Kind of book" onchange="setKind(this.value)">
+          ${[['general', 'Ordinary book'], ['chess', 'Chess book']].map(([k, n]) => `<option value="${k}" ${b.kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
         <span class="grow" style="flex:1"></span>
         <span class="muted">${S.settings.processing === 'server' ? 'Processed on your server' : 'Processed on this computer'}</span>
         <button class="btn primary" ${b.pages.length ? '' : 'disabled'} onclick="digitize()">Digitize book</button>
       </div>
+      ${b.kind === 'chess' ? `<p class="${b.reader === 'ocr' ? 'bad' : 'muted'}">${b.reader === 'ocr'
+        ? 'Free OCR can\'t read chess diagrams or piece symbols. Choose a Claude reader for this book.'
+        : 'Moves and diagrams are read as chess, and you can play through the book on a board. Every diagram is read twice, so this takes longer.'}</p>` : ''}
       <div class="muted" id="uploadStatus"></div>
       ${b.pages.length ? `<div class="pages" id="pages">${b.pages.map((p, i) => `
         <div class="page" draggable="true" data-name="${p}">
@@ -254,6 +260,8 @@ function render() {
           ? (f.html ? `<iframe src="${base}${encodeURI(f.html)}" title="Digital book"></iframe>` : '<div class="empty">No text version.</div>')
           : `<div class="scroll">${b.pages.map(p => `<img loading="lazy" src="/api/books/${b.id}/thumb/${p}" alt="">`).join('')}</div>`}</div>
         <div class="card export">
+          ${f.lesson ? `<button class="btn primary" onclick="openBoard()">Study on a board</button>
+          <span class="muted">Click any move to see it, ask Stockfish, train the exercises or copy the games as PGN.</span><hr class="sep">` : ''}
           <b>Export</b>
           ${dl('pdf', 'PDF', 'rebuilt pages')}${dl('epub', 'EPUB', 'e-reader')}${dl('html', 'HTML', 'web page')}${dl('md', 'Markdown', 'editable text')}${dl('scan', 'PDF', 'scanned pages')}
           ${f.pages ? `<button class="btn" onclick="proof(view.book)">Proofread pages</button>` : ''}
@@ -387,6 +395,9 @@ function blockEditor(bl, i, on) {
   if (bl.type === 'text') body = (bl.items || []).map((it, k) => `<span class="muted">${esc(it.type)}</span>
       <textarea rows="${rows(it.text)}" onfocus="proofSel(${i})" oninput="proofEdit(${i}, ${k}, this.value)">${esc(it.text || '')}</textarea>`).join('');
   else if (bl.type === 'header' || bl.type === 'pagenum') body = `<input type="text" value="${esc(bl.text || '')}" onfocus="proofSel(${i})" oninput="proofEdit(${i}, -1, this.value)">`;
+  else if (bl.type === 'figure' && (bl.is_board || bl.fen || view.book.kind === 'chess')) body = `<span class="muted">Position (FEN)${bl.check ? ` · <span class="bad">check: ${esc(bl.check)}</span>` : ''}</span>
+      ${bl.svg ? `<img src="/books/${view.book.id}/out/digital/${esc(bl.svg)}?t=${view.spec.loaded}" alt="" style="width:200px">` : ''}
+      <input type="text" value="${esc(bl.fen || '')}" placeholder="Not read: paste a FEN" onfocus="proofSel(${i})" oninput="proofFen(${i}, this.value)">`;
   else if (bl.type === 'figure' || bl.type === 'rule') body = '';
   else if ((bl.type === 'index' || bl.type === 'toc') && Array.isArray(bl.entries)) {
     const t = bl.entries.map(e => e.join(' | ')).join('\n');
@@ -398,6 +409,7 @@ function blockEditor(bl, i, on) {
 }
 async function proof(book) {
   const spec = await (await fetch(`/api/books/${book.id}/pages?t=${Date.now()}`)).json();
+  spec.loaded = Date.now();
   go({name:'proof', book, spec, page:0, sel:null, dirty:false});
 }
 function proofGo(d) {
@@ -419,6 +431,12 @@ function proofEdit(i, k, val) {
   const bl = view.spec.pages[view.page].blocks[i];
   if (k < 0) bl.text = val; else bl.items[k].text = val;
 }
+function proofFen(i, val) {
+  markDirty();
+  const bl = view.spec.pages[view.page].blocks[i];
+  if (val.trim()) { bl.fen = val.trim(); bl.is_board = true; bl.fen_by = 'you'; } else { delete bl.fen; delete bl.svg; delete bl.fen_by; }
+  delete bl.check;
+}
 function proofEntries(i, val) {
   markDirty();
   const bl = view.spec.pages[view.page].blocks[i];
@@ -436,7 +454,7 @@ async function proofSave() {
   view.saving = true; render();
   try {
     view.book = await api('PUT', `/api/books/${view.book.id}/pages/${n}`, view.spec.pages[view.page]);
-    view.spec = await (await fetch(`/api/books/${view.book.id}/pages?t=${Date.now()}`)).json();
+    view.spec = await (await fetch(`/api/books/${view.book.id}/pages?t=${Date.now()}`)).json(); view.spec.loaded = Date.now();
     view.dirty = false; view.saved = null; view.msg = 'Saved. PDF, EPUB and HTML rebuilt.';
   } catch (e) { view.msg = 'Could not save: ' + e.message.slice(0, 200); }
   view.saving = false; render();
@@ -493,6 +511,17 @@ function wireDrag() {
 
 async function rename() { const t = await ask('Rename book', view.book.title, 'Save'); if (t) { view.book = await api('PATCH', `/api/books/${view.book.id}`, {title:t}); render(); } }
 async function setLang(l) { view.book = await api('PATCH', `/api/books/${view.book.id}`, {lang:l}); }
+async function setKind(k) { view.book = await api('PATCH', `/api/books/${view.book.id}`, {kind:k}); render(); }
+function openChess() {
+  location.href = '/chess/index.html?' + new URLSearchParams({home: '1', back: '/', theme: document.documentElement.dataset.theme,
+    ...(S.settings.reader !== 'ocr' ? {claude: '1'} : {})});
+}
+function openBoard() {
+  const b = view.book, q = new URLSearchParams({lesson: `/books/${b.id}/out/digital/lesson.json`, id: b.id,
+    pages: `/api/books/${b.id}/page-image/{n}`, back: `/#book/${b.id}`, theme: document.documentElement.dataset.theme});
+  if (S.settings.reader !== 'ocr') q.set('claude', '1');
+  location.href = '/chess/index.html?' + q;
+}
 async function delPage(n) { view.book = await api('DELETE', `/api/books/${view.book.id}/photos/${n}`); render(); }
 async function delBook() { if (confirm(`Delete "${view.book.title}" and all its files?`)) { await api('DELETE', `/api/books/${view.book.id}`); await load(); go({name:'library'}); } }
 async function digitize() {

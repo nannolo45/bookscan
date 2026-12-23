@@ -31,4 +31,4 @@ build-backend = "setuptools.build_meta"
 packages = ["bookscan"]
 
 [tool.setuptools.package-data]
-bookscan = ["desktop.html", "fonts/*"]
+bookscan = ["desktop.html", "fonts/*", "chess_app/**/*"]

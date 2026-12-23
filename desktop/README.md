@@ -102,6 +102,27 @@ bookscan version "My Rulebook_digital" --no-images --tables table --formats epub
 
 Each version goes in its own folder under `versions/`.
 
+## Chess books
+
+Set **Kind of book** to *Chess book* (on the phone: the **Chess book** chip on the page grid) and choose a
+Claude reader; free OCR can't read piece symbols or diagrams. Then Bookscan also:
+
+* reads the moves exactly, with bold main lines, and turns piece symbols into letters;
+* turns every diagram into a position (FEN). Each one is read twice, and marked when the two readings differ;
+* draws the boards cleanly in the PDF and EPUB, with the FEN in the EPUB picture's description;
+* writes `digital/lesson.json`, which **Study on a board** opens: click any move, analyse with Stockfish,
+  train the book's exercises and lines, and export the games as PGN.
+
+**Chess board** on the first screen opens the same view without a scanned book, for your own PGN files
+(up to 1000 games each), EPUBs and PDFs. Games, variations, comments, `!`/`?` marks and start positions are kept.
+
+To correct a diagram, use **Proofread pages** on the desktop (this also fixes the PDF and EPUB) or
+**Change position** on the board. From the command line: `bookscan photos --reader claude-code --kind chess`.
+
+The board view is in `bookscan/chess_app` (phone and desktop use the same files). It includes chessground
+and Stockfish.js, both GPL-3.0; all licences are in `bookscan/chess_app/licenses`.
+Tests: `python -m unittest discover -s tests` and `node --test tests/chess/*.test.mjs`.
+
 ## Taking good photos
 
 * Lay the book flat on a dark, plain surface (a dark tablecloth works well). The contrast lets the app find the page edges.

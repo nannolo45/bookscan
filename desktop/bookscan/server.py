@@ -180,6 +180,7 @@ def ping():
     # "claude": this server can let Claude read the words (it has an API key)
     # "claude_code": Claude Code is installed here (reads with the owner's Claude plan once signed in)
     return jsonify(app="bookscan", version=__version__, engine=engine,
+                   kinds=["general", "chess"],
                    claude=bool(os.environ.get("ANTHROPIC_API_KEY")), claude_code=bool(find_claude_code()))
 
 
@@ -212,6 +213,7 @@ def create_job():
     title = re.sub(r"[^\w\- ]", "", str(data.get("title", "Book"))).strip() or "Book"
     lang = str(data.get("lang", "eng"))
     reader = data.get("reader") if data.get("reader") in ("claude", "claude-code") else "ocr"
+    kind = "chess" if data.get("kind") == "chess" else "general"
     # false: the pages are already cropped and straightened (the phone's document scanner),
     # so the server uses them as they are instead of cropping them a second time.
     crop = data.get("crop", True) is not False
@@ -224,7 +226,7 @@ def create_job():
     job_id = uuid.uuid4().hex[:12]
     base = WORK / job_id
     (base / "photos").mkdir(parents=True)
-    JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "reader": reader, "crop": crop, "sheet": sheet, "base": base, "state": "uploading",
+    JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "reader": reader, "kind": kind, "crop": crop, "sheet": sheet, "base": base, "state": "uploading",
                     "log": [], "page": 0, "total": 0, "stage": 0, "results": {}, "error": None}
     save_job(JOBS[job_id])
     return jsonify(id=job_id), 201
@@ -399,6 +401,7 @@ def worker():
                                      title=job["title"], languages=job["lang"],
                                      engine=os.environ.get("BOOKSCAN_ENGINE", "auto"),
                                      reader=job.get("reader", "ocr"), sheet_pages=job.get("sheet", 0),
+                                     kind=job.get("kind", "general"),
                                      prep=PrepOptions() if job.get("crop", True)
                                      else PrepOptions(crop=False, split="no", dewarp=False),
                                      api_key=os.environ.get("ANTHROPIC_API_KEY") or None), log=log)

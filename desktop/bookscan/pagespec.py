@@ -614,13 +614,14 @@ def _md_table(b: dict) -> str:
 
 
 def to_markdown(spec: dict) -> str:
+    from . import chess
     out = []
     for pg in spec["pages"]:
         out.append(f"<!-- page {pg['page']} -->")
         for b in pg.get("blocks", []):
             t = b.get("type")
             if t == "figure" and b.get("src") and not b.get("full"):
-                out.append(f"![]({b.get('svg') or b['src']})")
+                out.append(f"![{chess.alt_text(b)}]({b.get('svg') or b['src']})")
             elif t == "figure" and b.get("full") and b.get("src"):
                 out.append(f"![Cover]({b['src']})")
             elif t == "text":
@@ -656,6 +657,9 @@ def to_markdown(spec: dict) -> str:
                     out.append(f"<!-- table -->\n\n{pic}{md}\n\n<!-- /table -->")
     text = "\n\n".join(out)
     # a paragraph split over two columns or two pages is one paragraph in the reflowable book
+    if spec.get("kind") == "chess":
+        # "12. Nf3" at the start of a paragraph is a move, not item 12 of a list
+        text = re.sub(r"(?m)^(\**\d+\.) +(?=\S)", "\\1\u00a0", text)
     text = re.sub(r"([a-z,;])\n\n(<!-- page \d+ -->\n\n)?(?![#!<|-])([a-z])", r"\1 \3", text)
     return text + "\n"
 

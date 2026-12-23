@@ -34,11 +34,11 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
 
     private class Unreachable(cause: IOException) : IOException(cause.message, cause)
 
-    data class Info(val version: String, val engine: String)
+    data class Info(val version: String, val engine: String, val chess: Boolean)
 
     suspend fun ping(): Info = withContext(Dispatchers.IO) {
         val j = JSONObject(request("GET", "/api/ping").decodeToString())
-        Info(j.optString("version"), j.optString("engine"))
+        Info(j.optString("version"), j.optString("engine"), j.optJSONArray("kinds")?.toString()?.contains("chess") == true)
     }
 
     /** Asks the server to try the chosen Claude reader. Returns a message to show. */
@@ -60,8 +60,10 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
             if (state !in setOf("queued", "processing", "done")) jobId = null
         }
         if (jobId == null) {
+            if (book.isChess && !ping().chess)
+                throw IOException("Your server is too old for chess books. Recreate its container to update it, then try again.")
             val body = JSONObject().put("title", book.title).put("lang", tesseractLang(book.language)).put("reader", reader)
-                .put("crop", book.hasRawPhotos()).put("sheet", book.sheet).toString()
+                .put("crop", book.hasRawPhotos()).put("sheet", book.sheet).put("kind", book.kind).toString()
             jobId = JSONObject(request("POST", "/api/jobs", body.toByteArray(), "application/json").decodeToString())
                 .getString("id")
             pages.forEachIndexed { i, f ->
@@ -118,6 +120,7 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
             runCatching { download("/api/jobs/$jobId/files/$kind", f) }.onSuccess { results += f }
         }
         // Unpack the text and images so the app can show them.
+        book.lesson.delete()  // an old one must not pass for this run's
         results.firstOrNull { it.extension == "zip" }?.let { unzip(it, out) }
         runCatching { request("DELETE", "/api/jobs/$jobId") }
         jobFile.delete()

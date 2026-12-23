@@ -18,7 +18,12 @@ data class Book(
     val dir: File,
     /** The last [sheet] pages are a separate reference sheet: they get a PDF of their own. */
     val sheet: Int = 0,
+    /** "general", or "chess": moves and diagrams are read as chess, for the board view. */
+    val kind: String = "general",
 ) {
+    val isChess get() = kind == "chess"
+    /** The book for the board view, made by the server. */
+    val lesson get() = File(outDir, "lesson.json")
     val pagesDir get() = File(dir, "pages")
     val outDir get() = File(dir, "out")
     fun pages(): List<File> =
@@ -49,7 +54,7 @@ class BookStore(private val context: Context) {
 
     fun save(book: Book) {
         File(book.dir, "meta.json").writeText(
-            JSONObject().put("title", book.title).put("language", book.language).put("sheet", book.sheet).toString()
+            JSONObject().put("title", book.title).put("language", book.language).put("sheet", book.sheet).put("kind", book.kind).toString()
         )
     }
 
@@ -127,6 +132,6 @@ class BookStore(private val context: Context) {
         val meta = File(dir, "meta.json")
         if (!meta.exists()) return null
         val j = JSONObject(meta.readText())
-        return Book(dir.name, j.optString("title", "Book"), j.optString("language", "en"), dir, j.optInt("sheet", 0))
+        return Book(dir.name, j.optString("title", "Book"), j.optString("language", "en"), dir, j.optInt("sheet", 0), j.optString("kind", "general"))
     }
 }

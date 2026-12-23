@@ -34,6 +34,7 @@ class Job:
     overrides: dict | None = None  # {page number: page spec} read in a Claude chat or proofread
     claude_cache: Path | None = None  # where Claude's page readings are kept (default ~/.bookscan/claude-cache)
     sheet_pages: int = 0          # the last pages are a separate sheet (a quick reference card): own PDF
+    kind: str = "general"         # "chess": moves and diagrams are read as chess, and a lesson for the board view is made
     redraw: bool = True           # with a Claude reader: diagrams are redrawn as clean vector drawings
 
 
@@ -130,7 +131,7 @@ def run(job: Job, log=print) -> dict[str, Path]:
             return {"blocks": [], "source": "OCR"}
 
         spec = claude_reader.read_book(pages, job.reader, job.api_key, log=log, fallback=fallback,
-                                       cache_dir=job.claude_cache or Path.home() / ".bookscan" / "claude-cache")
+                                       cache_dir=job.claude_cache or Path.home() / ".bookscan" / "claude-cache", kind=job.kind)
         for pg in spec["pages"]:
             pg.setdefault("source", "Claude")
         # No OCR of the whole book: Claude's reading is the text. Only pages Claude couldn't read get OCR.
@@ -158,10 +159,21 @@ def run(job: Job, log=print) -> dict[str, Path]:
     text_dir.mkdir(parents=True)
     if job.overrides:
         merge_pages(spec, job.overrides)
+    if job.kind != "general":
+        spec["kind"] = job.kind
 
     log("4/4 Rebuilding the pages and writing PDF, HTML and EPUB")
     redraw = None
-    if claude and job.redraw:
+    if claude and job.kind == "chess":
+        from . import chess, claude_reader
+
+        def redraw(spec, base_dir):
+            # Boards are drawn from the position read; Claude never redraws them.
+            log("4/4 Claude is checking the chess diagrams")
+            n = chess.read_boards(spec, pages, claude_reader.board_reader(job.reader, job.api_key), log=log,
+                                  cache_dir=job.claude_cache, workers=4 if job.reader == "claude" else 2)
+            log(f"4/4 {n['boards']} chess diagrams read, {n['check']} worth a look; writing PDF, HTML and EPUB")
+    elif claude and job.redraw:
         from . import claude_reader
 
         def redraw(spec, base_dir):
@@ -201,6 +213,10 @@ def build_outputs(spec: dict, pages: list[Path], out: Path, title: str, language
     pagespec.crop_figures(spec, pages, images)
     if redraw:
         redraw(spec, text_dir)
+    is_chess = spec.get("kind") == "chess"
+    if is_chess:
+        from . import chess
+        chess.draw_boards(spec, text_dir)
     pagespec.save(spec, text_dir / "pages.json")
     res: dict[str, Path] = {}
     sheet = sheet if 0 < sheet < len(spec["pages"]) else 0
@@ -213,6 +229,8 @@ def build_outputs(spec: dict, pages: list[Path], out: Path, title: str, language
     md = text_dir / "book.md"
     md.write_text(pagespec.to_markdown(spec), encoding="utf-8")
     res["md"] = md
+    if is_chess:
+        res["lesson"] = chess.write_lesson(spec, title, text_dir / "lesson.json")
     # book.md is the master (tables kept as text and picture); the main HTML/EPUB
     # are made from a clean copy of it. Other versions: see versions.py.
     view = text_dir / "book.view.md"

@@ -31,6 +31,7 @@ SETTINGS = DATA / "settings.json"
 DEFAULTS = {"theme": "system", "processing": "local", "server_url": "", "token": "", "lang": "eng",
             "reader": "ocr", "anthropic_key": ""}
 READERS = ("ocr", "claude", "claude-code")
+KINDS = ("general", "chess")
 LANGS = {"eng": "English", "ita": "Italiano", "fra": "Français", "deu": "Deutsch", "spa": "Español"}
 
 app = Flask(__name__, static_folder=None)
@@ -75,7 +76,8 @@ def outputs(d: Path) -> dict:
     name = safe_name(m["title"])
     files = {}
     for kind, rel in (("pdf", f"{name}.pdf"), ("scan", f"{name} (scanned pages).pdf"), ("epub", f"{name}.epub"),
-                      ("html", "digital/book.html"), ("md", "digital/book.md"), ("pages", "digital/pages.json")):
+                      ("html", "digital/book.html"), ("md", "digital/book.md"), ("pages", "digital/pages.json"),
+                      ("lesson", "digital/lesson.json")):
         if (out / rel).exists():
             files[kind] = rel
     return files
@@ -85,7 +87,7 @@ def book_info(d: Path) -> dict:
     m = meta(d)
     ph = photos(d)
     return {"id": d.name, "title": m["title"], "lang": m.get("lang", "eng"), "pages": [p.name for p in ph],
-            "reader": m.get("reader", settings()["reader"]),
+            "reader": m.get("reader", settings()["reader"]), "kind": m.get("kind", "general"),
             "done": (d / "output" / ".done").exists(), "files": outputs(d),
             "running": PROGRESS.get(d.name, {}).get("state") == "running", "versions": versions(d)}
 
@@ -214,6 +216,9 @@ def edit_book(bid):
         m["lang"] = body["lang"]
     if body.get("reader") in READERS:
         m["reader"] = body["reader"]
+    if body.get("kind") in KINDS and body["kind"] != m.get("kind", "general"):
+        m["kind"] = body["kind"]
+        (d / "output" / ".done").unlink(missing_ok=True)  # it has to be read again, as that kind of book
     save_meta(d, m)
     return jsonify(book_info(d))
 
@@ -336,12 +341,13 @@ def digitize(bid):
             # Claude Code runs on this computer (it is signed in here), so that reading is local.
             if s["processing"] == "server" and s["server_url"] and reader != "claude-code":
                 Remote(s["server_url"], s["token"]).digitize(ph, out, m["title"], m.get("lang", "eng"), log=log,
-                                                             reader=reader)
+                                                             reader=reader, kind=m.get("kind", "general"))
                 if overrides(d):
                     rebuild(d)
             else:
                 run(Job(photos_dir=d / "photos", photos=ph, out_dir=out, title=m["title"],
                         languages=m.get("lang", "eng"), reader=reader, overrides=overrides(d),
+                        kind=m.get("kind", "general"),
                         api_key=s["anthropic_key"] or None), log=log)
             (out / ".done").write_text("ok")
             prog["state"] = "done"
@@ -415,6 +421,8 @@ def rebuild(d: Path) -> None:
     spec = pagespec.load(digital / "pages.json")
     merge_pages(spec, overrides(d))
     m = meta(d)
+    if m.get("kind", "general") != "general":
+        spec["kind"] = m["kind"]
     build_outputs(spec, clean_pages(d), d / "output", m["title"], m.get("lang", "eng"))
     (d / "output" / ".done").write_text("ok")
 
@@ -458,7 +466,7 @@ def export_chat(bid):
     """Page images in batches for a Claude chat, with the prompt to paste."""
     from .claude_reader import export_for_chat
     d = book_dir(bid)
-    folders = export_for_chat(clean_pages(d), d / "output" / "for-claude-chat")
+    folders = export_for_chat(clean_pages(d), d / "output" / "for-claude-chat", kind=meta(d).get("kind", "general"))
     target = d / "output" / "for-claude-chat"
     try:
         if sys.platform == "win32":
@@ -498,6 +506,42 @@ def progress(bid):
     return jsonify(PROGRESS.get(bid) or {"state": "idle"})
 
 
+# ------------------------------------------------------------------ chess books: the board view
+
+APP_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm",
+             ".txt": "text/plain", ".md": "text/plain"}
+
+
+@app.get("/chess/<path:rel>")
+def chess_app(rel):
+    """The board view (bookscan/chess_app). Types are set here: Windows often has .js registered as text."""
+    from .chess import APP_DIR
+    root = APP_DIR.resolve()
+    target = (root / rel).resolve()
+    if root not in target.parents or not target.is_file():
+        abort(404)
+    return send_file(target, mimetype=APP_TYPES.get(target.suffix, "application/octet-stream"), max_age=0)
+
+
+@app.post("/api/read-diagram")
+def read_diagram():
+    """The board view's "Read with Claude" button: one diagram picture -> its position."""
+    import tempfile
+    from .claude_reader import read_position
+    s = settings()
+    if s["reader"] == "ocr":
+        return jsonify(error="Choose a Claude reader in Bookscan's settings first"), 400
+    with tempfile.TemporaryDirectory(prefix="bookscan-board-") as tmp:
+        picture = Path(tmp) / "diagram.png"
+        try:
+            with Image.open(request.stream) as im:
+                im.convert("RGB").save(picture)
+            fen = read_position(picture, s["reader"], s["anthropic_key"] or None)
+        except Exception as e:
+            return jsonify(error=str(e)[:200]), 502
+    return jsonify(fen=fen, flipped=False, sideToMove=fen.split(" ")[1])
+
+
 # ------------------------------------------------------------------ window
 
 LAST_PING = [0.0]
@@ -525,17 +569,32 @@ def _find_app_browser() -> str | None:
     return None
 
 
-def main() -> None:
+def _free_port() -> int:
+    """The same port every time if possible: the board view keeps your training progress in the
+    browser, which stores it per address."""
     import socket
+    saved = DATA / ".port"
+    wanted = int(saved.read_text()) if saved.exists() and saved.read_text().strip().isdigit() else 0
+    for port in (wanted, 0) if wanted else (0,):
+        with socket.socket() as sock:
+            try:
+                sock.bind(("127.0.0.1", port))
+            except (OSError, OverflowError):
+                continue
+            port = sock.getsockname()[1]
+        if not wanted:
+            saved.write_text(str(port))
+        return port
+    raise RuntimeError("No free port")
+
+
+def main() -> None:
     import time
     import webbrowser
     BOOKS.mkdir(parents=True, exist_ok=True)
     port = int(os.environ.get("BOOKSCAN_PORT", "0"))
     if not port:
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        sock.close()
+        port = _free_port()
     url = f"http://127.0.0.1:{port}/"
     threading.Thread(target=lambda: app.run(host="127.0.0.1", port=port, threaded=True), daemon=True).start()
     time.sleep(0.8)

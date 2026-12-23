@@ -16,6 +16,8 @@ sealed class Screen {
     data class Pages(val bookId: String) : Screen()
     data class Digitizing(val bookId: String) : Screen()
     data class Result(val bookId: String) : Screen()
+    /** The chess board: a scanned book, or its own library of PGN files and books. */
+    data class Board(val bookId: String?) : Screen()
     data object Settings : Screen()
 }
 
@@ -99,6 +101,12 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
         store.save(book.copy(sheet = pages.coerceIn(0, 8))); refresh()
     }
 
+    fun setChess(book: Book, chess: Boolean) {
+        store.save(book.copy(kind = if (chess) "chess" else "general"))
+        java.io.File(book.outDir, ".done").delete()  // it has to be read again, as that kind of book
+        refresh()
+    }
+
     fun addPages(book: Book, uris: List<Uri>, raw: Boolean = false) = viewModelScope.launch {
         withContext(Dispatchers.IO) { store.addPages(book, uris, raw) }
         refresh()
@@ -123,6 +131,10 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
         if (job?.isActive == true) return
         if (_settings.value.processing == "server" && !_settings.value.useServer) {
             _error.value = "$notPaired (Settings › Where to process books)"; return
+        }
+        if (book.isChess && (!_settings.value.useServer || _settings.value.reader == "ocr")) {
+            _error.value = "Chess books are read by Claude on your server: OCR can't read diagrams or piece symbols. " +
+                "Choose \"My Claude plan\" or an API key in Settings › Reading the words."; return
         }
         _progress.value = Progress(0, 0, book.pages().size, "Starting")
         _screen.value = Screen.Digitizing(book.id)
