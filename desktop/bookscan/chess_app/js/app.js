@@ -553,17 +553,23 @@ if (platform.app) {
     if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to disconnect. Your books and repertoires stay here.'; return; }
     app.disconnect(); ls.set('nasFiles', null); location.reload();
   };
-  let asked = false;
+  $('#updates').hidden = false;
+  const version = $('#updText').textContent = `You have version ${app.version}.`;
+  let asked = false, offered = false;      // asked: by hand, so a failure is news. offered: there is a newer version
   $('#updCheck').onclick = () => { asked = true; app.check(); };
-  $('#updGo').onclick = () => { asked = true; app.install(); };
+  for (const b of ['#updGo', '#updHead', '#updNow']) $(b).onclick = () => { asked = true; app.install(); };
   // called by the app: { state, version, percent, message }
   self.chessUpdate = u => {
-    const busy = u.state === 'downloading' || u.state === 'installing';
-    const text = { checking: 'Looking for an update…', none: 'You have the latest version.', available: `Version ${u.version} is available.`, downloading: `Downloading version ${u.version}… ${u.percent}%`, installing: 'Installing…', failed: u.message }[u.state] || '';
+    const busy = u.state === 'downloading' || u.state === 'installing', failed = u.state === 'failed';
+    if (u.state === 'available') offered = true; else if (u.state === 'none') offered = false;
+    const text = { checking: 'Looking for an update…', none: `${version} It is the latest.`, available: `Version ${u.version} is available.`, downloading: `Downloading version ${u.version}… ${u.percent}%`, installing: 'Installing…', failed: u.message }[u.state] || '';
     // without a connection the check at the start fails: that is no news
-    $('#updText').textContent = u.state === 'failed' && !asked ? '' : text;
-    $('#updBar').hidden = !busy && u.state !== 'available' && !(u.state === 'failed' && asked && !$('#updBar').hidden);
-    $('#updBarText').textContent = text; $('#updGo').hidden = busy;
+    $('#updText').textContent = failed && !asked ? version : u.state === 'available' ? `${version} ${text}` : text;
+    $('#updBar').hidden = !offered; if (!(failed && !asked) && u.state !== 'checking') $('#updBarText').textContent = text;
+    $('#updHead').hidden = !offered; $('#updHead').disabled = busy;      // also seen while a book is open
+    $('#updHead').textContent = u.state === 'downloading' ? `${u.percent}%` : u.state === 'installing' ? 'Installing…' : 'Update';
+    $('#updGo').hidden = busy; $('#updNow').hidden = !offered || busy; $('#updCheck').hidden = offered || busy;
+    if (failed && asked && $('#library').hidden) toast(u.message, 6000);
   };
   // Files another app hands over ("Open with", "Share")
   self.chessIncoming = async () => {
@@ -1110,7 +1116,7 @@ $('#posResults').addEventListener('click', async e => {
   if (q.get('home')) return showView('library');
   if (platform.app) {
     const waiting = self.ChessApp.hasIncoming();
-    platform.app.check();
+    platform.app.updateState();
     if (waiting) { showView('library'); await showNas(); return self.chessIncoming(); }
   }
   const last = ls.get('lastBook', null);

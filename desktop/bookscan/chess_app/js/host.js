@@ -49,7 +49,7 @@
     self.CBL_CONFIG = {
       inBookscan: !app,
       source: app && !info.nas ? { where: 'your folder', tag: 'Folder', choose: () => app.chooseFolder() } : nas,
-      app: app && { ...info, connect: (url, token) => call(id => app.connect(id, url, token)), disconnect: () => app.disconnect(), share: () => app.share(), check: () => app.check(), install: () => app.install() },
+      app: app && { ...info, connect: (url, token) => call(id => app.connect(id, url, token)), disconnect: () => app.disconnect(), share: () => app.share(), check: () => app.check(), updateState: () => app.updateState(), install: () => app.install() },
       keepAwake: on => host.keepAwake(on),
       saveStream,
       save: async (name, data, mime) => { const to = await saveStream(name, mime); to.write(new Uint8Array(await new Blob([data]).arrayBuffer())); to.close(); },

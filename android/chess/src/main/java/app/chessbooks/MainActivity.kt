@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
     // Files handed over by other apps. The page asks for them (chessIncoming) and then fetches them by number.
     private val incoming = ArrayList<Incoming>()
     private var asked = 0
+    private var offered: Updater.Release? = null      // kept when a later look for updates fails
     private var pairing: String? = null        // a pairing link the page has not asked for yet
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -97,6 +98,12 @@ class MainActivity : ComponentActivity() {
         })
         lifecycleScope.launch { Updater.state.collect(::tell) }
         page.openBoard()
+    }
+
+    /** The app can stay in memory for days, so it also looks for a new version when it comes back to the front. */
+    override fun onStart() {
+        super.onStart()
+        if (Updater.isOld()) lifecycleScope.launch { Updater.check() }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -151,7 +158,7 @@ class MainActivity : ComponentActivity() {
             Updater.State.Idle -> o.put("state", "idle")
             Updater.State.Checking -> o.put("state", "checking")
             Updater.State.UpToDate -> o.put("state", "none")
-            is Updater.State.Available -> o.put("state", "available").put("version", s.release.versionName)
+            is Updater.State.Available -> { offered = s.release; o.put("state", "available").put("version", s.release.versionName) }
             is Updater.State.Downloading -> o.put("state", "downloading").put("version", s.release.versionName).put("percent", s.percent)
             Updater.State.Installing -> o.put("state", "installing")
             is Updater.State.Failed -> o.put("state", "failed").put("message", s.message)
@@ -161,8 +168,6 @@ class MainActivity : ComponentActivity() {
 
     /** Called by the page (js/host.js and js/app.js), on a background thread. */
     private inner class Host {
-        private var release: Updater.Release? = null
-
         @JavascriptInterface
         fun info(): String = JSONObject().put("name", Updater.app.name).put("version", Updater.app.versionName).put("nas", nas.address)
             .put("source", "github.com/${Updater.app.repo}").toString()
@@ -197,11 +202,14 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun check() { lifecycleScope.launch { Updater.check(); tell(Updater.state.value) } }
 
+        /** For a page that has just been loaded and missed what was told before. */
+        @JavascriptInterface
+        fun updateState() { lifecycleScope.launch { if (Updater.state.value == Updater.State.Idle) Updater.check(); tell(Updater.state.value) } }
+
         @JavascriptInterface
         fun install() {
             lifecycleScope.launch {
-                (Updater.state.value as? Updater.State.Available)?.let { release = it.release }
-                release?.let { Updater.update(this@MainActivity, it) }
+                offered?.let { Updater.update(this@MainActivity, it) }
             }
         }
 
