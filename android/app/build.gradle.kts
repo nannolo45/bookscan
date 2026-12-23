@@ -44,6 +44,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
+    packaging { jniLibs { useLegacyPackaging = true } }      // Stockfish is a program: it has to be a file on the phone
 }
 
 dependencies {

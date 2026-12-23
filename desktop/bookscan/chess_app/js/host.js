@@ -44,6 +44,13 @@
       };
     };
     const call = f => new Promise((yes, no) => { const id = ++n; waiting.set(id, { yes, no }); f(id); });
+    // Stockfish as a program of its own. It answers through bookscanEngine(); the number tells one start from the next.
+    let engine = null, runs = 0;
+    self.bookscanEngine = (run, lines, state) => {
+      if (engine?.run !== run) return;
+      if (state === 'started') engine.yes(); else if (state === 'ended') { const e = engine; engine = null; e.no(new Error('The engine ended.')); e.onExit(); } else lines.forEach(engine.onLine);
+    };
+    const E = self.BookscanEngine, about = E && JSON.parse(E.about());
     const app = self.ChessApp;      // only in the chess app
     const info = app && JSON.parse(app.info());
     self.CBL_CONFIG = {
@@ -51,6 +58,8 @@
       source: app && !info.nas ? { where: 'your folder', tag: 'Folder', choose: () => app.chooseFolder() } : nas,
       app: app && { ...info, connect: (url, token) => call(id => app.connect(id, url, token)), disconnect: () => app.disconnect(), share: () => app.share(), check: () => app.check(), updateState: () => app.updateState(), install: () => app.install() },
       keepAwake: on => host.keepAwake(on),
+      openUrl: url => host.openUrl(url),
+      engine: about?.there ? { cores: about.cores, memory: about.memory, send: l => E.send(l), start: (onLine, onExit) => new Promise((yes, no) => { engine = { run: ++runs, onLine, onExit, yes, no }; E.start(runs); }) } : null,
       saveStream,
       save: async (name, data, mime) => { const to = await saveStream(name, mime); to.write(new Uint8Array(await new Blob([data]).arrayBuffer())); to.close(); },
       tidy: claude && (comments => call(id => self.BookscanTidy.tidy(id, JSON.stringify({ comments }))).then(a => a.comments)),

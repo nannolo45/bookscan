@@ -12,6 +12,7 @@ Needs Android 8.0+ with Google Play services.
 
 Requires JDK 17+ and the Android SDK (platform 35). Then:
 
+    board/stockfish.sh           # once, needs an NDK: Stockfish for all cores (without it, the one inside the page is used)
     ./gradlew assembleRelease
 
 The APKs are `app/build/outputs/apk/release/app-release.apk` and `chess/build/outputs/apk/release/chess-release.apk` (signed with the debug key, for personal sideloading).

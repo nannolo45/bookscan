@@ -10,6 +10,8 @@
 //   platform.app                         { name, version, page, source, share(), check(), install() } of an app of its own, or null
 //                                        in the chess app also nas (its address, if connected), connect(url, token), disconnect()
 //   platform.sync                        { list(), get(id), put(id, data) }: repertoires on a server (sync.js), or null
+//   platform.engine                      { start(onLine, onExit), send(line), cores, memory }: a Stockfish outside the page, or null
+//   platform.openUrl(url)                shows a page of another site, outside this one
 //   platform.keepAwake(on)               the screen stays on during long work
 //   platform.readDiagram(blob)           -> Promise<{fen, flipped, sideToMove}>  or null if unavailable
 //   platform.tidy([{id, text, after, fen}]) -> Promise<[{id, text}]>  comments with their layout cleaned up, or null
@@ -51,6 +53,8 @@ export const platform = {
   source: cfg.source || null,
   app: cfg.app || null,
   sync: cfg.sync || null,
+  engine: cfg.engine || null,
+  openUrl: cfg.openUrl || (url => { self.open(url, '_blank', 'noopener'); }),
   keepAwake: cfg.keepAwake || (() => { }),
   readDiagram: cfg.readDiagram || null,
   tidy: cfg.tidy || null,

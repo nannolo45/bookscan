@@ -159,6 +159,21 @@ export function newGame(book, fen, title, chapter, extra = {}) {
 }
 // The next move of a line. Moves that only a comment talks about (note) never continue the game itself.
 export const nextOf = n => n.kids.find(k => !k.note) || (n.note ? n.kids[0] : undefined);
+// The book's own moves, without those the reader tried on the board. In a line from a comment every move is a note.
+export const bookKids = n => { const own = n.kids.filter(k => !k.user), main = own.filter(k => !k.note); return main.length || !n.note ? main : own; };
+export const bookNext = n => bookKids(n)[0];
+export function bookLine(n) { const a = [n]; while ((n = bookNext(n))) a.push(n); return a; }
+// Every line of a game that leaves another one, in the order of the book: [the move it starts with, ...]
+export function sideLines(g) {
+  const out = [], walk = n => {
+    const next = bookNext(n);
+    if (next) walk(next);
+    for (const k of n.kids) if (!k.user && k !== next) { out.push(k); walk(k); }
+  };
+  walk(g.root);
+  const at = new Map(g.nodes.map((n, i) => [n, i]));
+  return out.sort((a, b) => at.get(a) - at.get(b));
+}
 export function mainline(g) { const a = [g.root]; let n = g.root; while ((n = nextOf(n))) a.push(n); return a; }
 export function pathTo(n) { const a = []; while (n) { a.unshift(n); n = n.parent; } return a; }
 
