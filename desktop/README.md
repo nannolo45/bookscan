@@ -134,6 +134,11 @@ same position, your move stays and the new one waits under **To decide**. You ca
 a PGN file, and save a repertoire as PGN. Of several repertoires for one colour one is the main one; another can take its
 place for a while.
 
+**Train today's moves** asks for the moves of the main repertoires that are due: the app plays the opponent, you answer.
+New moves (10 a day, you can change it) are shown first and asked for later in the same session. The schedule is
+[FSRS](https://github.com/open-spaced-repetition/ts-fsrs). Under **Train** in a repertoire are its chapters, named after
+their opening, with your progress; untick one to leave it out.
+
 **Chess board** on the first screen opens the same view without a scanned book, for your own PGN files
 (up to 1000 games each), EPUBs and PDFs. Games, variations, comments, `!`/`?` marks and start positions are kept.
 
@@ -141,7 +146,7 @@ To correct a diagram, use **Proofread pages** on the desktop (this also fixes th
 **Change position** on the board. From the command line: `bookscan photos --reader claude-code --kind chess`.
 
 The board view is in `bookscan/chess_app` (phone and desktop use the same files). It includes chessground
-and Stockfish.js, both GPL-3.0; all licences are in `bookscan/chess_app/licenses`.
+and Stockfish.js, both GPL-3.0, and opening names from the Lichess opening tables (CC0); all licences are in `bookscan/chess_app/licenses`.
 Tests: `python -m unittest discover -s tests` and `node --test tests/chess/*.test.mjs`.
 
 ## Taking good photos

@@ -93,6 +93,7 @@ const reps = new RepView({
     const hits = (S.P.index.get(posKey(fen)) || []).map(([g, n]) => [S.P.games[g], S.P.games[g].byId.get(n).kids.find(k => k.san === san)]).filter(h => h[1]);
     const hit = hits.find(([g]) => g.title === src.game) || hits[0];
     if (hit) goTo(hit[0], hit[1]);
+    S.fromRep = true;      // Back returns to the repertoire
   }
 });
 
@@ -260,7 +261,7 @@ function showView(v) {
   $('#settingsBtn').hidden = v === 'library';
   if (engine) engine.stop();
   if (v === 'study') { $('#bookTitle').textContent = S.rec?.title || ''; reps.mark(S.node); if (S.node) analyse(); }
-  if (v === 'library') { picked = null; $('#bookTitle').textContent = ''; renderLibrary(); showNas(); }
+  if (v === 'library') { picked = null; S.fromRep = false; reps.quit(); $('#bookTitle').textContent = ''; renderLibrary(); showNas(); }
   ls.set('view', v);
 }
 $('#homeBtn').onclick = () => showView('library');
@@ -271,6 +272,7 @@ self.bookscanBack = () => {
   if (closeReading()) return true;
   if (!$('#rep').hidden) return reps.goBack();
   if ($('#study').hidden || new URLSearchParams(location.search).get('lesson')) return false;
+  if (S.fromRep) { S.fromRep = false; showView('rep'); reps.render(); return true; }
   showView('library'); return true;
 };
 

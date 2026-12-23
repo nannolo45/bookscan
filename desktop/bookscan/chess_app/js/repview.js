@@ -6,11 +6,14 @@ import { START, posKey, tryMove, plyOfFen, NAG_TEXT, nextOf } from './parser.js'
 import { fmtEval } from './engine.js';
 import { store } from './store.js';
 import * as R from './repertoire.js';
+import * as T from './schedule.js';
+import { RepTrainer } from './reptrain.js';
+import { OPENINGS } from '../lib/openings.js';
 
 // c: what app.js lends: { $, esc, ls, toast, openDialog, closeDialog, getEngine, miniBoard, showView, openInBook, readGames, save, setBoardOf }
 export class RepView {
   constructor(c) {
-    this.c = c; this.list = []; this.rep = null; this.path = []; this.tab = 'moves'; this.engineOn = false; this.back = 'library';
+    this.c = c; this.list = []; this.recs = new Map(); this.rep = null; this.train = null; this.path = []; this.tab = 'moves'; this.engineOn = false; this.back = 'library';
     const { $ } = c;
     this.cg = Chessground($('#repBoard'), {
       coordinates: true, animation: { enabled: true, duration: 180 }, highlight: { lastMove: true, check: true },
@@ -21,25 +24,74 @@ export class RepView {
     $('#repTabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) { this.tab = b.dataset.tab; this.render(); } });
     $('#repEngine').onclick = () => { this.engineOn = !this.engineOn; this.render(); };
     $('#repPane').addEventListener('click', e => this.paneClick(e));
-    $('#repPane').addEventListener('change', e => { if (e.target.id === 'repAuto') { c.ls.set('repAuto', e.target.checked); if (e.target.checked && this.extra) this.addExtra(); } });
+    $('#repPane').addEventListener('change', e => {
+      const d = e.target.dataset;
+      if (d.limit) { c.ls.set('trainLimits', { ...this.limits, [d.limit]: +e.target.value }); this.render(); }
+      if (d.chapter) { T.setChapter(this.rep, d.chapter, { off: !e.target.checked }); this.render(); this.save(this.rep); }
+      if (e.target.id === 'repAuto') { c.ls.set('repAuto', e.target.checked); if (e.target.checked && this.extra) this.addExtra(); } });
     $('#repList').addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.id === 'repNew') return this.createDialog();
+      if (b.id === 'repToday') return this.startTraining(this.nextToTrain().rep, 'library');
       this.open(b.dataset.id, 'library');
     });
     $('#repAdd').onclick = () => this.addDialog();
   }
-  async load() { this.list = (await store.reps().catch(() => [])).filter(R.checkRep); for (const r of R.tidyReps(this.list)) await store.saveRep(r); if (this.rep) this.rep = this.list.find(r => r.id === this.rep.id) || null; }
+  async load() { this.list = (await store.reps().catch(() => [])).filter(R.checkRep); for (const r of R.tidyReps(this.list)) await store.saveRep(r); this.recs = new Map((await store.trainings().catch(() => [])).filter(T.checkRecord).map(r => [r.id, r])); if (this.rep) this.rep = this.list.find(r => r.id === this.rep.id) || null; }
   async save(...reps) { try { for (const r of reps) await store.saveRep(r); } catch (err) { this.c.toast('Your repertoire could not be saved: ' + (err?.message || err), 6000); } }
   saveColor(rep) { return this.save(...this.list.filter(r => r.color === rep.color)); }
+
+  // ---------- training ----------
+  get limits() { return { ...T.LIMITS, ...this.c.ls.get('trainLimits', {}) }; }
+  recOf(rep) { if (!this.recs.has(rep.id)) this.recs.set(rep.id, T.newRecord(rep.id)); return this.recs.get(rep.id); }
+  async saveRec(rec) { try { await store.saveTraining(rec); } catch (err) { this.c.toast('Your answer could not be saved: ' + (err?.message || err), 6000); } }
+  // more: new moves on top of today's
+  todayFor(rep, more = 0) {
+    const l = this.limits, moves = T.movesOf(rep, OPENINGS);
+    return { moves, ...T.todayOf(rep, moves, this.recOf(rep), { freshLeft: Math.max(0, l.fresh - T.freshToday([...this.recs.values()])) + more, most: l.most }) };
+  }
+  // The next of the repertoires being trained that still has something for today
+  nextToTrain() {
+    for (const rep of [this.rep, ...this.list.filter(r => r.color === 'white'), ...this.list]) {
+      if (!rep?.active) continue;
+      const t = this.todayFor(rep), n = t.due.length + t.fresh.length; if (n) return { rep, n };
+    }
+    return null;
+  }
+  startTraining(rep, back = this.back, more = 0) {
+    const today = this.todayFor(rep, more); if (!today.due.length && !today.fresh.length) return;
+    this.train?.stop(); this.train = null; this.engineOn = false; this.extra = null;
+    if (this.rep !== rep || this.c.$('#rep').hidden) this.open(rep.id, back, 'train');
+    this.orient = rep.color; this.train = new RepTrainer(this, today); this.train.nextLine();
+  }
+  stopTraining() { this.train?.stop(); this.train = null; this.tab = 'train'; this.render(); }
+  trainHtml() {
+    const { esc } = this.c, r = this.rep, t = this.todayFor(r), rec = this.recOf(r), l = this.limits, n = t.due.length + t.fresh.length;
+    if (!t.moves.length) return '<p class="muted">There is nothing to train yet. Add moves first.</p>';
+    const day = t.later && T.dayOf(t.later) === T.dayOf(Date.now() + 86400000) ? 'tomorrow' : t.later && 'on ' + new Date(t.later).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+    const num = (k, vals) => `<select data-limit="${k}" aria-label="${k === 'fresh' ? 'New moves a day' : 'Moves in one session'}">${[...new Set([...vals, l[k]])].sort((a, b) => a - b).map(v => `<option ${v === l[k] ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
+    const others = r.active ? '' : `<p class="muted small">Your daily training uses ${esc(this.list.find(x => x.color === r.color && x.active)?.name)}. To train this one instead for a while, <button type="button" class="link" data-do="active">make it the main one for now</button>.</p>`;
+    return `<div class="card"><h3>${n ? `${n} move${n === 1 ? '' : 's'} for today` : 'Done for today'}</h3>
+      <p class="muted small">${n ? `${t.due.length} to repeat${t.waiting ? ` (${t.waiting} more wait)` : ''}, ${t.fresh.length} new` : day ? `The next one comes back ${day}.` : 'Every chapter is switched off.'}</p>
+      <div class="row">${n ? '<button type="button" class="btn primary" data-do="train">Start</button>' : t.unseen ? '<button type="button" class="btn" data-do="more">Learn 10 more</button>' : ''}</div>${others}</div>
+      <h3 class="repHead">Chapters</h3><div class="repChapters">${T.chaptersOf(r, t.moves, rec).map(c => `<div class="repChapter${c.off ? ' off' : ''}"><input type="checkbox" data-chapter="${esc(c.name)}" ${c.off ? '' : 'checked'} aria-label="Train ${esc(c.label)}"><button type="button" data-rename="${esc(c.name)}">${esc(c.label)}</button><span class="t"><i style="width:${Math.round(100 * c.learnt / c.total)}%"></i></span><span class="small">${c.learnt}/${c.total}</span></div>`).join('')}</div>
+      <p class="muted small">Moves you know, of all moves. Untick a chapter to leave it out, tap its name to rename it.</p>
+      <div class="row repLimits"><label>New moves a day ${num('fresh', [0, 5, 10, 15, 20, 30])}</label><label>At most in one session ${num('most', [20, 40, 60, 100, 200])}</label></div>`;
+  }
+  renameChapter(name) {
+    const { $, esc, openDialog, closeDialog } = this.c, label = this.rep.chapters?.[name]?.label || '';
+    openDialog(`<h2>Rename chapter</h2><form id="chForm"><input id="chName" type="text" maxlength="80" value="${esc(label || name)}" aria-label="Name"><p class="muted small">Opening: ${esc(name)}</p><div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" data-close type="button">Cancel</button></div></form>`);
+    $('#chForm').onsubmit = e => { e.preventDefault(); T.setChapter(this.rep, name, { label: $('#chName').value.trim() }); closeDialog(); this.render(); this.save(this.rep); };
+  }
 
   // ---------- in the library ----------
   renderList() {
     const { $, esc } = this.c, king = r => `<span class="repKing cg-wrap ${r.color}" aria-hidden="true"><piece class="king ${r.color}"></piece></span>`;
+    const next = this.nextToTrain();
     const l = [...this.list].sort((a, b) => (b.color === 'white') - (a.color === 'white') || b.home - a.home || a.name.localeCompare(b.name));
-    $('#repList').innerHTML = `<div class="shelfHead"><h2>Your repertoires</h2><button id="repNew" class="btn" type="button">New</button></div>` + (l.length ? `<div class="books">${l.map(r => {
-      const s = R.statsOf(r), role = r.active ? (r.home ? 'Main' : 'Main for now') : r.home ? 'Main, set aside for now' : 'Secondary';
-      return `<div class="book"><button type="button" class="bookOpen" data-id="${esc(r.id)}">${king(r)}<span class="bookText"><b>${esc(r.name)}</b><small>${role} · ${s.mine} of your moves</small>${s.open ? `<small class="warn">${s.open} to decide</small>` : ''}</span></button></div>`;
+    $('#repList').innerHTML = `<div class="shelfHead"><h2>Your repertoires</h2><button id="repNew" class="btn" type="button">New</button></div>${next ? `<button id="repToday" class="btn primary" type="button">Train today's moves</button>` : ''}` + (l.length ? `<div class="books">${l.map(r => {
+      const s = R.statsOf(r), t = r.active && this.todayFor(r), n = t ? t.due.length + t.fresh.length : 0, role = r.active ? (r.home ? 'Main' : 'Main for now') : r.home ? 'Main, set aside for now' : 'Secondary';
+      return `<div class="book"><button type="button" class="bookOpen" data-id="${esc(r.id)}">${king(r)}<span class="bookText"><b>${esc(r.name)}</b><small>${role} · ${s.mine} of your moves</small>${n ? `<small class="todo">${n} to train today</small>` : ''}${s.open ? `<small class="warn">${s.open} to decide</small>` : ''}</span></button></div>`;
     }).join('')}</div>` : '<p class="muted small">The openings you play, collected from your books. Open a book, go to a move and tap <b>+ Repertoire</b>.</p>');
   }
   freeName(color) { const base = color === 'white' ? 'White' : 'Black'; let n = 1, name = base; while (this.list.some(r => r.name === name)) name = `${base} ${++n}`; return name; }
@@ -57,13 +109,15 @@ export class RepView {
   // ---------- one repertoire ----------
   open(id, back = this.back, tab = 'moves') {
     const r = this.list.find(x => x.id === id); if (!r) return;
+    this.train?.stop(); this.train = null;
     this.rep = r; this.back = back; this.tab = tab; this.orient = r.color; this.extra = null;
     this.root = r.roots[0]; this.path = [];
     this.c.ls.set('lastRep', id);
     this.c.showView('rep'); this.render();
   }
-  leave() { this.c.showView(this.back); }
-  goBack() { if (this.extra) { this.extra = null; this.render(); return true; } this.leave(); return true; }
+  quit() { this.train?.stop(); this.train = null; }
+  leave() { this.quit(); this.c.showView(this.back); }
+  goBack() { if (this.train) { this.stopTraining(); return true; } if (this.extra) { this.extra = null; this.render(); return true; } this.leave(); return true; }
   get fen() { return this.extra?.fen || this.path.at(-1)?.fen || this.root; }
   get pos() { return this.rep.pos[posKey(this.fen)]; }
   goPath(root, sans) {
@@ -84,13 +138,16 @@ export class RepView {
   goKey(key) { const p = this.pathOf(key); if (p) this.goPath(p.root, p.sans); }
   step(san) { const m = tryMove(this.fen, san); if (!m) return; this.path.push(m); this.extra = null; this.render(); }
   nav(d) {
+    if (this.train && d !== 'flip') return;
     if (d === 'flip') this.orient = this.orient === 'white' ? 'black' : 'white';
     else if (d === 'start') { this.path = []; this.extra = null; }
     else if (d === 'prev') { if (this.extra) this.extra = null; else this.path.pop(); }
     else if (d === 'next' && !this.extra && this.pos) return this.step(this.pos.play || Object.keys(this.pos.moves)[0]);
     this.render();
   }
+  legal(fen) { return new Chess(fen).moves({ verbose: true }); }
   played(from, to) {
+    if (this.train) return this.train.played(from, to);
     let m; try { const x = new Chess(this.fen).move({ from, to, promotion: 'q' }); m = tryMove(this.fen, x.san); } catch { return this.render(); }
     if (this.pos?.moves[m.san]) return this.step(m.san);
     if (this.extra) { this.extra = null; return this.render(); }       // first decide about the move before it
@@ -108,6 +165,8 @@ export class RepView {
 
   render() {
     const { $, esc } = this.c, r = this.rep; if (!r) return;
+    $('#rep').classList.toggle('training', !!this.train);
+    if (this.train) return this.renderTraining();
     const fen = this.fen, b = new Chess(fen), turn = b.turn() === 'w' ? 'white' : 'black', last = this.extra || this.path.at(-1);
     const dests = new Map(); if (!this.extra) for (const m of b.moves({ verbose: true })) { if (!dests.has(m.from)) dests.set(m.from, []); dests.get(m.from).push(m.to); }
     this.cg.set({ fen, turnColor: turn, orientation: this.orient, lastMove: last && [last.from, last.to], check: b.inCheck() ? turn : false, movable: { color: this.extra ? undefined : turn, dests } });
@@ -119,8 +178,17 @@ export class RepView {
     const open = R.openKeys(r).length;
     for (const t of document.querySelectorAll('#repTabs [data-tab]')) t.setAttribute('aria-selected', String(t.dataset.tab === this.tab));
     $('#repTabs [data-tab=decide]').textContent = open ? `To decide (${open})` : 'To decide';
-    $('#repPane').innerHTML = this.tab === 'moves' ? this.movesHtml() : this.tab === 'lines' ? this.linesHtml() : this.decideHtml();
+    $('#repPane').innerHTML = this.tab === 'moves' ? this.movesHtml() : this.tab === 'lines' ? this.linesHtml() : this.tab === 'train' ? this.trainHtml() : this.decideHtml();
     this.analyse(b);
+  }
+  renderTraining() {
+    const { $, esc } = this.c, { fen, last, open, arrow } = this.train.board(), b = new Chess(fen), turn = b.turn() === 'w' ? 'white' : 'black', dests = new Map();
+    if (open) for (const m of b.moves({ verbose: true })) { if (!dests.has(m.from)) dests.set(m.from, []); dests.get(m.from).push(m.to); }
+    this.cg.set({ fen, turnColor: turn, orientation: this.orient, lastMove: last ? [last.from, last.to] : undefined, check: b.inCheck() ? turn : false, movable: { color: open ? turn : undefined, dests } });
+    this.cg.setAutoShapes(arrow || []);
+    $('#bookTitle').textContent = this.rep.name;
+    $('#repStatus').innerHTML = `<b>${esc(this.train.text())}</b>&nbsp;`; $('#repStatus').scrollLeft = 1e6;
+    $('#repPane').innerHTML = this.train.html(); $('#repOut').hidden = true;
   }
   label(san, fen = this.fen) { const p = plyOfFen(fen); return `${Math.floor(p / 2) + 1}${p % 2 ? '...' : '.'}${san}`; }
   srcHtml(m, key, san) {
@@ -157,6 +225,11 @@ export class RepView {
   async paneClick(e) {
     const b = e.target.closest('button,.mini'); if (!b) return;
     const d = b.dataset, r = this.rep;
+    if (this.train && d.do) return this.train.click(d.do);
+    if (d.do === 'train') return this.startTraining(r);
+    if (d.do === 'more') return this.startTraining(r, this.back, 10);
+    if (d.do === 'active') { R.setActive(this.list, r); this.render(); return this.saveColor(r); }
+    if (d.rename) return this.renameChapter(d.rename);
     if (d.src !== undefined) return this.c.openInBook(r.pos[d.key].moves[d.san].src[+d.src], r.pos[d.key].fen, d.san);
     if (d.go) return this.step(d.go);
     if (d.line) { const l = this.lines[+d.line]; return this.goPath(l.root, l.sans); }
@@ -187,6 +260,7 @@ export class RepView {
 
   // ---------- its settings ----------
   menu() {
+    if (this.train) this.stopTraining();
     const { $, esc, openDialog, closeDialog, toast } = this.c, r = this.rep, home = this.list.find(x => x.color === r.color && x.home), s = R.statsOf(r);
     openDialog(`<h2>${esc(r.name)}</h2><p class="muted small">${r.color === 'white' ? 'White' : 'Black'} · ${s.mine} of your moves, ${R.linesOf(r).length} lines. ${r.active ? 'This is the one you train.' : `You train <b>${esc(this.list.find(x => x.color === r.color && x.active)?.name)}</b> now.`}</p>
       <label>Name<input id="rName" type="text" maxlength="60" value="${esc(r.name)}"></label>
@@ -210,7 +284,7 @@ export class RepView {
     };
     $('#rDel').onclick = async e => {
       if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to delete all its moves'; return; }
-      this.list = this.list.filter(x => x !== r); await store.delRep(r.id); R.tidyReps(this.list); await this.saveColor(r);
+      this.list = this.list.filter(x => x !== r); await store.delRep(r.id); this.recs.delete(r.id); R.tidyReps(this.list); await this.saveColor(r);
       this.rep = null; closeDialog(); this.c.showView('library'); toast(`${r.name} deleted`);
     };
   }

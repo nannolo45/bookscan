@@ -6,6 +6,7 @@
 import { store } from './store.js';
 import { mergeShelf } from './shelf.js';
 import { repToPgn, mergeRep, checkRep } from './repertoire.js';
+import { mergeRecord, checkRecord } from './schedule.js';
 import { ZipWriter, openZip } from './zip.js';
 
 export const FORMAT = 'chess-book-lessons-library';
@@ -17,7 +18,7 @@ export const safePath = path => path.split('/').map(s => s.replace(/[<>:"\\|?*\x
 // sink: { write(Uint8Array) } (platform.saveStream). shelf: the reader's folders and views (shelf.js)
 export async function exportLibrary(sink, onProgress = () => { }, shelf = null) {
   const zip = new ZipWriter(sink), metas = await store.list();
-  const manifest = { format: FORMAT, version: 2, exported: new Date().toISOString(), shelf, books: [], repertoires: [] };
+  const manifest = { format: FORMAT, version: 2, exported: new Date().toISOString(), shelf, books: [], repertoires: [], training: [] };
   const file = async (path, data) => { const free = zip.free(path); await zip.add(free, data); return free; };
   for (let i = 0; i < metas.length; i++) {
     onProgress(i / metas.length, `${i + 1} of ${metas.length}: ${metas[i].title}`);
@@ -44,6 +45,7 @@ export async function exportLibrary(sink, onProgress = () => { }, shelf = null) 
     manifest.repertoires.push(await file(`repertoires/${safePath(rep.id)}.json`, JSON.stringify(rep)));
     if (Object.keys(rep.pos).length) await file('PGN/Repertoires/' + safePath(rep.name.replace(/\//g, '-') + '.pgn'), repToPgn(rep));
   }
+  for (const rec of await store.trainings()) manifest.training.push(await file(`repertoires/${safePath(rec.id)}.training.json`, JSON.stringify(rec)));
   await zip.add('manifest.json', JSON.stringify(manifest));
   await zip.close();
   onProgress(1, 'Saving…');
@@ -74,6 +76,11 @@ export async function importLibrary(zip, onProgress = () => { }, shelf = null) {
     // the main repertoire of this device stays the main one
     if (!here.has(rep.id) && [...here.values()].some(r => r.color === rep.color)) rep.home = rep.active = false;
     const joined = mergeRep(here.get(rep.id), rep); here.set(rep.id, joined); await store.saveRep(joined); reps++;
+  }
+  const trained = new Map((await store.trainings()).map(r => [r.id, r]));
+  for (const path of manifest.training || []) {
+    const rec = JSON.parse(await zip.text(path));
+    if (checkRecord(rec) && here.has(rec.id)) await store.saveTraining(mergeRecord(trained.get(rec.id), rec));
   }
   return { books: done, repertoires: reps, shelf: manifest.shelf ? mergeShelf(shelf, manifest.shelf) : shelf };
 }

@@ -1,5 +1,5 @@
 // Local library in IndexedDB: books never leave this device.
-const DB = 'chess-book-lessons', VER = 2;
+const DB = 'chess-book-lessons', VER = 3;
 let dbp = null;
 function open() {
   if (!dbp) dbp = new Promise((res, rej) => {
@@ -11,6 +11,7 @@ function open() {
       if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('progress')) d.createObjectStore('progress', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('repertoires')) d.createObjectStore('repertoires', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('training')) d.createObjectStore('training', { keyPath: 'id' });
     };
     // a newer version in another tab may need to change the database
     r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); dbp = null; }; res(r.result); };
@@ -44,5 +45,7 @@ export const store = {
   saveProgress: p => tx('progress', 'readwrite', s => s.put(p)),
   reps: () => tx('repertoires', 'readonly', s => s.getAll()),
   saveRep: r => tx('repertoires', 'readwrite', s => s.put(r)),
-  delRep: id => tx('repertoires', 'readwrite', s => s.delete(id))
+  delRep: id => Promise.all([tx('repertoires', 'readwrite', s => s.delete(id)), tx('training', 'readwrite', s => s.delete(id))]),
+  trainings: () => tx('training', 'readonly', s => s.getAll()),
+  saveTraining: r => tx('training', 'readwrite', s => s.put(r))
 };
