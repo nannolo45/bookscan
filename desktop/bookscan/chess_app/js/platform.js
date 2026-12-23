@@ -3,7 +3,8 @@
 //
 //   platform.save(filename, data, mime)  -> Promise<void>   offer a file to the user
 //   platform.canSave                     -> boolean          show "download" buttons?
-//   platform.saveStream(filename, mime)  -> Promise<{write(bytes), close()}>   the same for a big file, in pieces
+//   platform.saveStream(filename, mime)  -> Promise<{write(bytes), close()}>   the same for a big file, in pieces;
+//                                        close() can answer { name, show(), share() }: a file in the phone's Downloads
 //   platform.source                      where listFiles() (collection.js) finds PGN files: { where: 'your NAS', tag: 'NAS',
 //                                        away: a server that can be unreachable?, choose(): pick another folder }, or null
 //   platform.app                         { name, version, page, source, share(), check(), install() } of an app of its own, or null

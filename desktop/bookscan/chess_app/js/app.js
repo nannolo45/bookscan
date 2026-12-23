@@ -458,15 +458,21 @@ async function keepAll(show, stopped) {
   }
   return { done, skipped, left: stopped() ? todo.length - done - skipped.length : 0 };
 }
+const leftOut = l => l.length ? `<p>${l.length} left out:</p><ul class="small">${l.slice(0, 50).map(t => `<li>${esc(t)}</li>`).join('')}${l.length > 50 ? `<li>and ${l.length - 50} more</li>` : ''}</ul>` : '';
+function tellSaved(file, skipped = []) {
+  openDialog(`<h2>Your books are saved</h2><p>They are in the <b>Downloads</b> folder of this phone, in one file:</p><p><b>${esc(file.name)}</b></p><p class="muted small">Open the Files app (My Files on some phones) and choose Downloads. The Chess Books app opens this file as it is.</p>${leftOut(skipped)}<div class="row"><button id="savedShow" class="btn primary" type="button">Open Downloads</button><button id="savedShare" class="btn" type="button">Share</button><button class="btn" data-close type="button">Close</button></div>`);
+  $('#savedShow').onclick = file.show; $('#savedShare').onclick = file.share;
+}
 function tellKept({ done, skipped, left }) {
-  if (!skipped.length) return toast(left ? `${done} books saved here, ${left} to go. Start it again to carry on.` : `${done} book${done === 1 ? '' : 's'} saved on this device`, 5000);
-  openDialog(`<h2>${done} book${done === 1 ? '' : 's'} saved, ${skipped.length} left out</h2><ul class="small">${skipped.slice(0, 50).map(t => `<li>${esc(t)}</li>`).join('')}${skipped.length > 50 ? `<li>and ${skipped.length - 50} more</li>` : ''}</ul><div class="row"><button class="btn" data-close type="button">Close</button></div>`);
+  if (!skipped.length && left) return toast(`${done} books saved here, ${left} to go. Start it again to carry on.`, 5000);
+  openDialog(`<h2>${done} book${done === 1 ? ' is' : 's are'} on this device</h2><p>You find ${done === 1 ? 'it' : 'them'} under <b>Your books</b>, also without a connection. They are kept inside the app, so there are no files to look for.</p>${leftOut(skipped)}<p class="muted small">Do you want files you can copy or share? Save them all as one .zip.</p><div class="row"><button class="btn primary" data-close type="button">OK</button><button id="keptZip" class="btn" type="button">Save all as files</button></div>`);
+  $('#keptZip').onclick = () => { closeDialog(); $('#exportLib').click(); };
 }
 const failedDialog = (title, err) => openDialog(`<h2>${esc(title)}</h2><p>${esc(err?.message || err)}</p><div class="row"><button class="btn" data-close type="button">Close</button></div>`);
 function renderKeep() {
   const n = notHere().length, all = nasFiles.length;
   $('#keepRow').hidden = !platform.source?.away || !all;
-  $('#keepText').textContent = n ? `${all - n} of the ${all} PGN files on ${platform.source.where} are on this device. Get the rest to open them all without a connection.` : `All ${all} PGN files from ${platform.source?.where} are on this device, and open without a connection.`;
+  $('#keepText').textContent = n ? `${all - n} of the ${all} PGN files on ${platform.source.where} are on this device. Get the rest to open them all without a connection. They are kept inside the app, under Your books.` : `All ${all} PGN files from ${platform.source?.where} are on this device, and open without a connection.`;
   $('#keepAll').hidden = !n; $('#keepAll').textContent = `Get ${n === all ? 'all' : 'the other'} ${n}`;
 }
 $('#keepAll').onclick = async () => {
@@ -474,6 +480,7 @@ $('#keepAll').onclick = async () => {
   renderLibrary();
 };
 $('#exportLib').onclick = async () => {
+  let saved;
   try {
     const kept = await longWork('Saving all your books', async (show, stopped) => {
       const got = notHere().length ? await keepAll((f, m) => show(f / 2, m), stopped) : null;
@@ -481,10 +488,11 @@ $('#exportLib').onclick = async () => {
       const to = await platform.saveStream(`chess-books-${new Date().toLocaleDateString('sv')}.zip`, 'application/zip');
       const sink = { write: b => { if (stopped()) throw new Error('Stopped'); return to.write(b); } };
       await exportLibrary(sink, (f, m) => show(got ? .5 + f / 2 : f, m), shelf);
-      await to.close();
+      saved = await to.close();
       return got;
     });
-    if (kept?.skipped.length) tellKept(kept);
+    if (saved) tellSaved(saved, kept?.skipped);
+    else if (kept?.skipped.length) tellKept(kept);
   } catch (err) { if (err?.message !== 'Stopped') failedDialog('Your books were not saved', err); }
   renderLibrary();
 };

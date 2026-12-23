@@ -34,7 +34,12 @@
             ok(host.saveChunk(id, btoa(s)));
           }
         },
-        close: () => ok(host.saveEnd(id))
+        // -> where it went, if the phone put it in Downloads instead of offering to share it
+        close: () => {
+          ok(host.saveEnd(id));
+          const saved = host.downloadName();
+          return saved && { name: saved, show: () => host.openDownloads(), share: () => host.shareDownload() };
+        }
       };
     };
     const app = self.ChessApp;      // only in the chess app
