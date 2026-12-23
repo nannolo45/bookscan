@@ -120,8 +120,8 @@
         <button type="button" id="peekClose" aria-label="Hide the board">✕</button>
         <button type="button" id="engineBtn" class="toggle" aria-pressed="false">Engine</button>
       </div>
-      <div class="statusRow"><div id="status" class="status"></div><button id="noteBtn" class="ghost small" type="button" aria-label="Write a note on this move" title="Write a note on this move">✎</button><button id="repAdd" class="ghost small" type="button">+ Repertoire</button></div>
-      <div id="mine" class="mineBar" hidden><span id="mineText"></span><button id="mineKeep" class="btn primary" type="button">Keep</button><button id="mineNote" class="btn" type="button">Note</button><button id="mineDrop" class="btn" type="button">Discard</button></div>
+      <div class="statusRow"><div id="status" class="status"></div><button id="noteBtn" class="ghost small" type="button" aria-label="Write a note on this move" title="Write a note on this move">✎ Annotate</button><button id="repAdd" class="ghost small" type="button">+ Repertoire</button></div>
+      <div id="mine" class="mineBar" hidden><span id="mineText"></span><button id="mineNote" class="btn primary" type="button"></button><button id="mineDrop" class="btn" type="button"></button></div>
       <div id="engineOut" class="engineOut" hidden></div>
       <div id="alsoIn" class="alsoIn"></div>
     </div>
@@ -132,6 +132,7 @@
         <button type="button" role="tab" data-tab="moves" aria-selected="false">Moves</button>
         <button type="button" role="tab" data-tab="train" aria-selected="false">Train</button>
       </nav>
+      <div id="composer" class="pane composer" hidden></div>
       <div id="pane-book" class="pane">
         <div class="secBar">
           <button id="secStepPrev" class="step" type="button" aria-label="Previous section">‹</button>

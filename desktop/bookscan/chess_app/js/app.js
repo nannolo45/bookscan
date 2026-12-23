@@ -9,6 +9,7 @@ import { SAMPLE, SAMPLE_TITLE, textToBlocks } from './sample.js';
 import { Trainer } from './trainer.js';
 import { platform } from './platform.js';
 import * as notes from './notes.js';
+import { Composer } from './composer.js';
 import { exportLibrary, importLibrary, isLibrary } from './library.js';
 import { openZip } from './zip.js';
 import { openLesson, moveProgress } from './lesson.js';
@@ -71,7 +72,14 @@ function onBoardMove(orig, dest) {
   if (!S.node) return;
   const c = new Chess(S.node.fen);
   let m; try { m = c.move({ from: orig, to: dest, promotion: 'q' }); } catch { setBoard(S.node.fen, { last: lastOf(S.node) }); return; }
-  goTo(S.g, S.node.kids.find(k => k.san === m.san) || addMove(S.g, S.node, m.san), { follow: true });
+  playMove(m.san);
+}
+// Played on the board, or tapped in a line of the engine
+function playMove(san) {
+  const from = S.node, n = from.kids.find(k => k.san === san) || addMove(S.g, from, san); if (!n) return false;
+  if (composer.open) composer.played(notes.pathOf(from), n.san);
+  goTo(S.g, n, { follow: true });
+  return true;
 }
 // A move of the reader's own. It is gone with the page unless it is kept (notes.js)
 function addMove(g, parent, san) {
@@ -285,6 +293,7 @@ $('#sortBtn').onclick = () => {
 };
 
 function showView(v) {
+  if (v !== 'study') composer.close();
   document.body.classList.toggle('studying', v !== 'library');
   if (v !== 'study') setReading(false);
   $('#library').hidden = v !== 'library'; $('#study').hidden = v !== 'study'; $('#rep').hidden = v !== 'rep';
@@ -301,6 +310,7 @@ self.bookscanBack = () => {
   if (closeHelp()) return true;
   if (!$('#overlay').hidden) { if ($('#overlay').dataset.closable) closeDialog(); return true; }
   if (picked) { picked = null; renderShelf(true); return true; }
+  if (composer.open) { composer.close(); return true; }
   if (closeReading()) return true;
   if (trainer.active && !$('#study').hidden) { trainer.quit(); return true; }
   if (!$('#rep').hidden) return reps.goBack();
@@ -662,6 +672,7 @@ async function openStored(id, rec) {
   try { await openBook(id, rec); } finally { if (!$('#pbar')) return; closeDialog(); }
 }
 async function openBook(id, rec, P) {
+  composer.close();
   rec = rec || await store.get(id);
   if (!rec) { toast('That book is no longer on this device'); return; }
   for (const u of S.urls) URL.revokeObjectURL(u); S.urls = [];
@@ -892,6 +903,7 @@ async function setOverride(bi, fen) {
   await reparse();
 }
 async function reparse() {
+  composer.close();
   const keep = S.g && S.node ? { g: S.g.id, path: pathTo(S.node).map(n => n.san) } : null;
   await saveRec(S.rec);
   const before = S.P;
@@ -922,11 +934,13 @@ async function readDiagramWithClaude(bi, btn) {
 // ---------- navigation ----------
 function goTo(g, n, { follow = true } = {}) {
   if (!g || !n) return;
+  if (!notes.tried(n) && !composer.open) notes.forget(g);      // what was only tried is not remembered
+  if (S.g && S.g !== g && !composer.open) notes.forget(S.g);
   S.g = g; S.node = n;
   if (!(S.tab === 'train' && trainer.active)) setBoard(n.fen, { last: lastOf(n) });
   markText(follow);
   renderMoves();
-  renderStatus(); renderMine(); reps.mark(n);
+  renderStatus(); renderMine(); reps.mark(n); composer.moved();
   analyse();
   savePos();
 }
@@ -969,7 +983,7 @@ function renderMoves() {
   const mv = (n, force) => {
     const p = n.ply - 1, num = Math.floor(p / 2) + 1;
     const lbl = p % 2 === 0 ? `<span class="n">${num}.</span>` : force ? `<span class="n">${num}...</span>` : '';
-    return `${lbl}<span class="mv${n === cur ? ' on' : ''}${n.user ? n.mine ? ' mine' : ' user' : ''}" data-n="${n.id}">${esc(n.san)}${n.nags.map(x => esc(NAG_TEXT[x] || '')).join('')}</span> ${n.own ? `<span class="own">${esc(n.own)}</span> ` : ''}`;
+    return `${lbl}<span class="mv${n === cur ? ' on' : ''}${n.user ? n.mine ? ` mine c-${n.entry.color}` : ' user' : ''}" data-n="${n.id}">${esc(n.san)}${n.nags.map(x => esc(NAG_TEXT[x] || '')).join('')}</span> ${n.own ? `<span class="own">${esc(n.own)}</span> ` : ''}`;
   };
   const others = (p, but, depth) => p.kids.filter(k => k !== but).map(v => `<span class="var">${line(v, depth + 1)}</span>`).join('');
   const line = (n, depth) => {
@@ -994,56 +1008,105 @@ $('#moves').addEventListener('click', e => { const m = e.target.closest('.mv[dat
 $('#gameSel').onclick = () => contentsDialog('Games', gameGroups(), S.g?.id, id => goTo(S.P.games[id], S.P.games[id].root));
 
 // ---------- the reader's own lines and notes ----------
-function placeNotes() { S.notes = notes.placeNotes(S.P, S.progress.notes, addMove); }
+const myNotes = () => S.progress.notes || [];
+function placeNotes() {
+  // a note that was being written when the app was closed
+  const draft = ls.get('noteDraft', null);
+  if (draft?.book === S.rec.id && !composer.open) { ls.set('noteDraft', null); const note = { ...draft.note, parts: notes.tidyParts(draft.note.parts) }; S.progress.notes = notes.put(myNotes(), note); store.saveProgress(S.progress).catch(() => { }); }
+  if (S.progress.notes) S.progress.notes = notes.modernNotes(S.P, S.progress.notes);
+  notes.liftNotes(S.P); S.notes = notes.placeNotes(S.P, myNotes(), addMove);
+}
 // After a change: shown in the text and the moves, and stored with the book
 function saveNotes(list) {
+  const here = S.g && { g: S.g, sans: notes.pathOf(S.node) };
   S.progress.notes = list; placeNotes();
   store.saveProgress(S.progress).catch(() => toast('The note could not be stored', 5000));
   const pane = $('#pane-book'), at = pane.scrollTop; renderSection(); pane.scrollTop = at;
-  renderMoves(); renderMine();
+  if (here) goPath(here.g, here.sans);
 }
-const myNotes = () => S.progress.notes || [];
+// As far as these moves are still there
+function goPath(g, sans) { let n = g.root; for (const s of sans) { const k = n.kids.find(x => x.san === s); if (!k) break; n = k; } goTo(g, n, { follow: false }); }
 function renderMine() {
-  const n = S.node, own = S.g.id >= 0 && n.user, box = $('#mine');
-  box.hidden = !own; $('#noteBtn').hidden = S.g.id < 0 || own;
-  $('#noteBtn').classList.toggle('in', !!n.own);
-  if (own) { $('#mineText').textContent = n.mine ? n.own || 'Your own line' : 'Not kept'; $('#mineKeep').hidden = n.mine; $('#mineDrop').textContent = n.mine ? 'Remove' : 'Discard'; }
+  const n = S.node, own = S.g.id >= 0 && n.user;
+  $('#mine').hidden = !own; $('#noteBtn').hidden = S.g.id < 0 || own;
+  $('#noteBtn').classList.toggle('in', S.notes?.some(x => x.n === n));
+  if (own) { $('#mineText').textContent = n.mine ? 'In your notes' : 'Exploring, not saved'; $('#mineNote').textContent = n.mine ? 'Edit' : '✎ Annotate'; $('#mineDrop').textContent = n.mine ? 'Delete' : 'Back'; }
   $('#myNotes').hidden = !myNotes().length; $('#myNotes').textContent = `My notes (${myNotes().length})`;
 }
-// The notes that belong under a paragraph: at the last move of the book they hang on
+const lineMoves = (ply, sans) => sans.map((san, j) => { const p = ply + j; return { san, label: p % 2 === 0 ? `${p / 2 + 1}.` : j ? '' : `${(p + 1) / 2}...` }; });
+const partMoves = p => lineMoves(p.from.length, p.sans);      // a game that starts with Black to move is counted from its first position
+const partText = p => partMoves(p).map(m => m.label + m.san).join(' ');
+const noteText = e => (e.parts || [partText({ from: [], sans: e.sans }), e.text]).map(p => notes.isLine(p) ? partText(p) : p).filter(Boolean).join(' ');
+const hangsOn = x => x.n.parent ? moveLabel(x.n) : 'the start';
+// The notes that belong under a paragraph
 function notesHtml(bi) {
-  const here = (S.notes || []).filter(({ g, n, e }) => {
-    const b = notes.bookMove(n); if ((b.parent ? b.refs[0] : g.head) !== bi) return false;
-    return e.text || !S.notes.some(o => o.n !== n && o.g === g && pathTo(o.n).includes(n));
-  });
-  return here.map(({ g, n }) => {
-    const line = pathTo(n).filter(x => x.user), from = line[0]?.parent, moves = line.length ? line : n.parent ? [n] : [];
-    return `<aside class="myNote">${from?.parent ? `<span class="muted">After ${esc(moveLabel(from))}: </span>` : ''}${moves.map((x, i) => `${x.ply % 2 ? `${(x.ply + 1) / 2}.` : i ? '' : `${x.ply / 2}...`}<span class="mv" data-g="${g.id}" data-n="${x.id}">${esc(x.san)}</span>`).join(' ')}${n.own ? `<p>${esc(n.own)}</p>` : ''}</aside>`;
+  return (S.notes || []).filter(({ g, n }) => (n.parent ? n.refs[0] : g.head) === bi).map(x => {
+    const { e, g, lines } = x;
+    const deep = notes.depths(e.parts), part = (p, i) => notes.isLine(p) ? `<span class="nLine">${partMoves(p).map((m, j) => `${m.label}${lines[i][j] ? `<span class="mv" data-g="${g.id}" data-n="${lines[i][j].id}">${esc(m.san)}</span>` : esc(m.san)}`).join(' ')}</span>` : p ? `<span class="nText">${esc(p)}</span>` : '';
+    let body = part(e.parts[0], 0);
+    for (let i = 1; i < e.parts.length; i += 2) body += `<div style="margin-left:${Math.min(deep[i], 4) * 14}px">${part(e.parts[i], i)} ${part(e.parts[i + 1] || '', i + 1)}</div>`;
+    return `<aside class="myNote c-${e.color}"><button type="button" class="ghost small" data-note="${esc(e.id)}" aria-label="Edit this note" title="Edit this note">✎</button><span class="muted">${x.n.parent ? 'On' : 'At'} ${esc(hangsOn(x))}: </span>${body}</aside>`;
   }).join('');
 }
-$('#mineKeep').onclick = () => { saveNotes(notes.keep(myNotes(), S.g, S.node)); toast('Kept in the text and under Moves'); };
-$('#mineDrop').onclick = () => {
-  const go = () => { const { list, back } = notes.drop(myNotes(), S.g, S.node); if (list !== myNotes()) saveNotes(list); goTo(S.g, back, { follow: true }); };
-  if (!S.node.mine) return go();
-  openDialog(`<h2>Remove your line?</h2><p>From <b>${esc(moveLabel(S.node))}</b> on, with its notes.</p><div class="row"><button id="mineYes" class="btn primary" type="button">Remove</button><button class="btn" data-close type="button">Cancel</button></div>`);
-  $('#mineYes').onclick = () => { closeDialog(); go(); };
+
+const composer = new Composer({
+  box: $('#composer'), esc, text: partMoves,
+  title: e => { const g = notes.findGame(S.P, e); let n = g?.root; for (const san of e.sans) n = n?.kids.find(k => k.san === san); return n?.parent ? `Note on ${moveLabel(n)}` : 'Note on this game'; },
+  goPath: sans => goPath(S.g, sans), here: () => S.g ? notes.pathOf(S.node) : [],
+  changed: note => { clearTimeout(composer.timer); composer.timer = setTimeout(() => { if (composer.open) ls.set('noteDraft', { book: S.rec.id, note }); }, 400); },
+  done: (note, same) => { clearTimeout(composer.timer); ls.set('noteDraft', null); if (note) { ls.set('noteColor', note.color); if (!same) saveNotes(notes.put(myNotes(), note)); }
+    let n = S.node; while (notes.tried(n)) n = n.parent; if (n) goTo(S.g, n, { follow: true }); }
+});
+function compose(note) {
+  const x = S.notes.find(y => y.e.id === note.id);
+  setReading(false); if (trainer.active) trainer.quit();
+  if (x && !(S.g === x.g && S.node.entry === x.e)) goTo(x.g, Object.values(x.lines).at(-1)?.at(-1) || x.n, { follow: false });
+  composer.start(note);
+}
+const color = () => ls.get('noteColor', 'green');
+// tapping the board puts the keyboard away
+$('#board').addEventListener('pointerdown', () => { if (composer.open) document.activeElement?.blur(); });
+$('#text').addEventListener('click', e => { const b = e.target.closest('[data-note]'), note = b && myNotes().find(x => x.id === b.dataset.note); if (note) compose(note); });
+$('#noteBtn').onclick = () => {
+  const fresh = () => compose(notes.newNote(S.g, S.node, [''], color())), here = S.notes.filter(x => x.n === S.node);
+  if (!here.length) return fresh();
+  contentsDialog('Annotate this move', [['', [...here.map((x, i) => [i, noteText(x.e)]), [-1, '+ New note']]]], null, i => i < 0 ? fresh() : compose(here[i].e));
 };
-$('#noteBtn').onclick = $('#mineNote').onclick = () => {
-  const g = S.g, n = S.node;
-  openDialog(`<h2>${n.parent ? `Your note on ${esc(moveLabel(n))}` : 'Your note on this game'}</h2><textarea id="noteText" rows="5" aria-label="Your note" placeholder="What do you want to remember here?">${esc(n.own || '')}</textarea>
-    <div class="row"><button id="noteOk" class="btn primary" type="button">Save</button>${n.own ? '<button id="noteDel" class="btn" type="button">Delete note</button>' : ''}<button class="btn" data-close type="button">Cancel</button></div>`, { focus: false });
-  $('#noteText').focus();
-  $('#noteOk').onclick = () => { const t = $('#noteText').value; closeDialog(); if (t.trim() || n.own) saveNotes(notes.write(myNotes(), g, n, t)); };
-  if ($('#noteDel')) $('#noteDel').onclick = () => { closeDialog(); saveNotes(notes.write(myNotes(), g, n, '')); };
+$('#mineNote').onclick = () => {
+  if (S.node.mine) return compose(S.node.entry);
+  // the line that was explored goes in; where it leaves a note, that note takes it in
+  const line = []; let n = S.node; while (notes.tried(n)) { line.unshift(n); n = n.parent; }
+  const note = structuredClone(n.entry || notes.newNote(S.g, n, [''], color())); let at = note.parts.length - 1;
+  for (const m of line) ({ parts: note.parts, at } = notes.playInto(note.parts, at, notes.pathOf(m.parent), m.san));
+  composer.start(note); composer.first = '';      // not the note as it was: Done has something to save
 };
+const deleteNote = e => {
+  openDialog(`<h2>Delete this note?</h2><p>${esc(noteText(e).slice(0, 300))}</p><div class="row"><button id="mineYes" class="btn primary" type="button">Delete</button><button class="btn" data-close type="button">Cancel</button></div>`);
+  $('#mineYes').onclick = () => { closeDialog(); saveNotes(myNotes().filter(x => x !== e)); };
+};
+$('#mineDrop').onclick = () => { if (S.node.mine) return deleteNote(S.node.entry); let n = S.node; while (notes.tried(n)) n = n.parent; goTo(S.g, n, { follow: true }); };
 $('#myNotes').onclick = () => {
-  const groups = [], placed = new Map(S.notes.map(x => [x.e, x]));
-  myNotes().forEach((e, i) => {
-    const x = placed.get(e), own = x && pathTo(x.n).filter(k => k.user), line = x ? (own.length ? own : x.n.parent ? [x.n] : []).map((k, j) => j && k.ply % 2 === 0 ? k.san : moveLabel(k)).join(' ') : e.sans.slice(-4).join(' ') + ' (no longer in this book)';
-    let gr = groups.find(y => y[0] === e.game); if (!gr) groups.push(gr = [e.game, []]);
-    gr[1].push([i, [line, e.text].filter(Boolean).join(': ')]);
-  });
-  contentsDialog('My notes', groups, null, i => { const x = placed.get(myNotes()[i]); if (x) goTo(x.g, x.n, { follow: true }); else toast('The book has changed: this move is no longer in it', 5000); });
+  let only = null;
+  const used = Object.keys(notes.COLORS).filter(c => myNotes().some(e => e.color === c)), placed = new Map(S.notes.map(x => [x.e, x]));
+  const draw = () => {
+    let game = null, h = '';
+    for (const e of [...myNotes()].sort((a, b) => S.notes.findIndex(x => x.e === a) - S.notes.findIndex(x => x.e === b))) {
+      if (only && e.color !== only) continue;
+      if (e.game !== game) { game = e.game; h += `<h3>${esc(game)}</h3>`; }
+      const x = placed.get(e); h += `<button type="button" class="noteRow c-${e.color}" data-v="${esc(e.id)}"><span class="muted">${x ? esc(hangsOn(x)) : 'No longer in this book'}: </span>${esc(noteText(e).slice(0, 200))}</button>`;
+    }
+    openDialog(`<div class="contentsHead"><h2>My notes</h2><button class="ghost" data-close type="button" aria-label="Close">✕</button></div>${used.length > 1 ? `<div class="cColors"><button type="button" class="ghost small" data-only="" aria-pressed="${!only}">All</button>${used.map(c => `<button type="button" class="cDot c-${c}" data-only="${c}" aria-pressed="${only === c}" aria-checked="${only === c}" aria-label="${notes.COLORS[c]}" title="${notes.COLORS[c]}"></button>`).join('')}</div>` : ''}<div id="cList" class="contentsList">${h}</div>`, { focus: false });
+    for (const b of document.querySelectorAll('[data-only]')) b.onclick = () => { only = b.dataset.only || null; draw(); };
+    $('#cList').onclick = ev => {
+      const b = ev.target.closest('[data-v]'), x = b && S.notes.find(y => y.e.id === b.dataset.v); if (!b) return;
+      if (!x) return toast('The book has changed: the move this note was on is no longer in it', 5000);
+      closeDialog(); goTo(x.g, x.n, { follow: true });
+      const at = x.n.parent ? x.n.refs[0] : x.g.head, si = sectionOfBlock(at); if (si >= 0 && si !== S.sec) { S.sec = si; renderSection(); }
+      if (S.tab !== 'book') switchTab('book');
+      document.querySelector(`#text [data-note="${CSS.escape(x.e.id)}"]`)?.closest('.myNote').scrollIntoView({ block: 'center' });
+    };
+  };
+  draw();
 };
 
 // ---------- PGN ----------
@@ -1078,9 +1141,7 @@ const panel = new Analysis({
   },
   // a tapped move: the line up to it goes on the board
   onPick: sans => {
-    let n = S.node;
-    for (const san of sans) { const next = n.kids.find(k => k.san === san) || addMove(S.g, n, san); if (!next) break; n = next; }
-    goTo(S.g, n, { follow: true });
+    for (const san of sans) if (!playMove(san)) break;
   }
 });
 function setEval(cp, txt) { const p = 50 + 50 * (2 / (1 + Math.exp(-0.004 * cp)) - 1); $('#evalFill').style.height = (S.orient === 'white' ? p : 100 - p) + '%'; $('#evalNum').textContent = txt; }
