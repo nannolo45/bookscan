@@ -329,6 +329,18 @@ label.check input{width:20px;height:20px;flex:none}
 #tSub{margin-bottom:6px}
 .feedback .before{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
 
+/* the reader's own lines and notes */
+.mineBar{display:flex;align-items:center;gap:6px;padding:4px 4px 4px 10px;border:1px solid var(--good);border-radius:8px;font-size:14px}
+#mineText{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mineBar .btn{min-height:38px;padding:4px 10px;font-size:14px}
+#noteBtn{flex:none;font-size:17px}#noteBtn.in{color:var(--good);border-color:var(--good)}
+.myNote{margin:0 0 1em;padding:8px 12px;border-left:3px solid var(--good);border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--good) 10%,var(--bg));font-family:system-ui,sans-serif;font-size:.9em}
+.booktext .myNote p{margin:4px 0 0;white-space:pre-wrap}
+.moves .mine{color:var(--good)!important}.moves .mine.on{background:var(--good);color:var(--bg)!important}
+.moves .own{color:var(--good);font-style:italic}
+.drilling .mineBar{display:none}
+#noteText{min-height:110px;font:16px/1.5 system-ui,sans-serif}
+
 /* repertoires */
 .statusRow{display:flex;align-items:center;gap:8px}
 .statusRow .status{flex:1}

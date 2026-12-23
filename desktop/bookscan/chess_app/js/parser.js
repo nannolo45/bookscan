@@ -159,20 +159,22 @@ export function newGame(book, fen, title, chapter, extra = {}) {
 }
 // The next move of a line. Moves that only a comment talks about (note) never continue the game itself.
 export const nextOf = n => n.kids.find(k => !k.note) || (n.note ? n.kids[0] : undefined);
-// The book's own moves, without those the reader tried on the board. In a line from a comment every move is a note.
-export const bookKids = n => { const own = n.kids.filter(k => !k.user), main = own.filter(k => !k.note); return main.length || !n.note ? main : own; };
+// The book's own moves, without those the reader tried on the board; a line the reader kept goes on with its own.
+// In a line from a comment every move is a note.
+export const bookKids = n => { const own = n.kids.filter(k => !k.user || (n.mine && k.mine)), main = own.filter(k => !k.note); return main.length || !n.note ? main : own; };
 export const bookNext = n => bookKids(n)[0];
 export function bookLine(n) { const a = [n]; while ((n = bookNext(n))) a.push(n); return a; }
-// Every line of a game that leaves another one, in the order of the book: [the move it starts with, ...]
+// Every line of a game that leaves another one, in the order of the book, then those the reader kept: [the move it starts with, ...]
 export function sideLines(g) {
   const out = [], walk = n => {
     const next = bookNext(n);
     if (next) walk(next);
-    for (const k of n.kids) if (!k.user && k !== next) { out.push(k); walk(k); }
+    for (const k of n.kids) if ((!k.user || k.mine) && k !== next) { out.push(k); walk(k); }
   };
   walk(g.root);
   const at = new Map(g.nodes.map((n, i) => [n, i]));
-  return out.sort((a, b) => at.get(a) - at.get(b));
+  const no = n => at.get(n) ?? g.nodes.length;
+  return out.sort((a, b) => no(a) - no(b));
 }
 export function mainline(g) { const a = [g.root]; let n = g.root; while ((n = nextOf(n))) a.push(n); return a; }
 export function pathTo(n) { const a = []; while (n) { a.unshift(n); n = n.parent; } return a; }
@@ -467,20 +469,25 @@ function moveNo(n, force) {
   const p = n.ply - 1; const num = Math.floor(p / 2) + 1;
   return p % 2 === 0 ? `${num}. ` : (force ? `${num}... ` : '');
 }
+// What goes into a PGN: not the moves the reader only tried, and the moves of a comment (they are in its words already)
+// only where the reader kept a line of their own on them
+const hasMine = n => n.kids.some(k => k.mine || hasMine(k));
+const pgnKids = n => n.kids.filter(k => k.user ? k.mine : !k.note || n.note || hasMine(k));
+const pgnNext = n => { const l = pgnKids(n); return l.find(k => !k.note && !k.user) || (n.note || n.user ? l[0] : l.find(k => k.user && !l.some(x => !x.user))); };
+const words = n => [n.comment, n.own].filter(Boolean).join(' ');
 function pgnLine(n, force, withComments) {
   let out = '';
   let cur = n; let f = force;
   while (cur) {
     out += moveNo(cur, f) + cur.san + cur.nags.map(x => ' $' + x).join('');
     f = false;
-    if (withComments && cur.comment) { out += ` {${esc(cur.comment)}}`; f = true; }
-    const parent = cur.parent;
-    const kids = parent ? parent.kids.filter(k => !k.note) : [], sibs = kids.slice(1);  // the comments hold the note moves already
-    if (kids[0] === cur) {
+    if (withComments && words(cur)) { out += ` {${esc(words(cur))}}`; f = true; }
+    const parent = cur.parent, sibs = parent ? pgnKids(parent).filter(k => k !== cur) : [];
+    if (parent && pgnNext(parent) === cur) {
       for (const v of sibs) { out += ` (${pgnLine(v, true, withComments)})`; f = true; }
     }
-    const next = nextOf(cur);
-    if (!next) break;
+    const next = pgnNext(cur);
+    if (!next) { for (const v of pgnKids(cur)) out += ` (${pgnLine(v, true, withComments)})`; break; }
     out += ' ';
     cur = next;
   }
@@ -500,11 +507,9 @@ export function gameToPgn(g, meta = {}, withComments = true) {
   if (g.startFen !== START) tags.push(`[SetUp "1"]`, `[FEN "${g.startFen}"]`);
   if (!g.tags) tags.push(`[Chapter "${String(g.chapter).replace(/"/g, "'")}"]`);
   let body = '';
-  const r = g.root, starts = r.kids.filter(k => !k.note);
-  if (starts.length) {
-    body = pgnLine(starts[0], true, withComments);
-  }
-  return tags.join('\n') + '\n\n' + wrap(`${withComments && r.comment ? `{${esc(r.comment)}} ` : ''}${body} ${g.result || '*'}`.trim()) + '\n';
+  const r = g.root, first = pgnNext(r) || pgnKids(r)[0];
+  if (first) body = pgnLine(first, true, withComments);
+  return tags.join('\n') + '\n\n' + wrap(`${withComments && words(r) ? `{${esc(words(r))}} ` : ''}${body} ${g.result || '*'}`.trim()) + '\n';
 }
 function wrap(s) { const w = []; let line = ''; for (const t of s.split(' ')) { if ((line + ' ' + t).length > 79) { w.push(line); line = t; } else line = line ? line + ' ' + t : t; } if (line) w.push(line); return w.join('\n'); }
 export function bookToPgn(book, title) { return book.games.map(g => gameToPgn(g, { book: title })).join('\n'); }
