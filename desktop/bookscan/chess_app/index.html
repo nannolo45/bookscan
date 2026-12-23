@@ -18,6 +18,7 @@
   </button>
   <div id="bookTitle" class="booktitle"></div>
   <button id="updHead" class="btn primary" type="button" hidden>Update</button>
+  <button id="helpBtn" class="ghost iconBtn" type="button" aria-label="Tutorial" title="Tutorial" hidden><b aria-hidden="true">?</b></button>
   <button id="settingsBtn" class="ghost iconBtn" type="button" aria-label="Book settings" title="Book settings" hidden>
     <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>
   </button>
@@ -36,6 +37,7 @@
           <input id="fileIn" type="file" accept=".pgn,.zip,.epub,.pdf,application/x-chess-pgn,application/vnd.chess-pgn,application/epub+zip,application/pdf" multiple hidden>
           <button id="pasteBtn" class="btn" type="button">Paste text</button>
           <button id="sampleBtn" class="btn" type="button">Open the sample lesson</button>
+          <button id="tutorialBtn" class="btn" type="button" hidden>Tutorial</button>
         </div>
         <label id="tidyRow" class="check" hidden><input id="tidyFirst" type="checkbox"> Let Claude tidy the text of a PGN before it opens (slower)</label>
         <div id="folderRow" class="row" hidden><button id="folderBtn" class="btn" type="button">Choose a folder with PGN files</button></div>

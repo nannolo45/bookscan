@@ -1,0 +1,23 @@
+[Event "Club evening"]
+[Date "2026.11.04"]
+[White "Player, Sample"]
+[Black "Opponent A"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. O-O Nf6 5. d3 d6 1-0
+
+[Event "Club evening"]
+[Date "2026.11.18"]
+[White "Player, Sample"]
+[Black "Opponent B"]
+[Result "0-1"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 0-1
+
+[Event "Club evening"]
+[Date "2026.12.02"]
+[White "Opponent C"]
+[Black "Player, Sample"]
+[Result "1-0"]
+
+1. d4 d5 2. c4 e6 1-0
