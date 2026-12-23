@@ -3,6 +3,11 @@
 //
 //   platform.save(filename, data, mime)  -> Promise<void>   offer a file to the user
 //   platform.canSave                     -> boolean          show "download" buttons?
+//   platform.saveStream(filename, mime)  -> Promise<{write(bytes), close()}>   the same for a big file, in pieces
+//   platform.source                      where listFiles() (collection.js) finds PGN files: { where: 'your NAS', tag: 'NAS',
+//                                        away: a server that can be unreachable?, choose(): pick another folder }, or null
+//   platform.app                         { name, version, page, source, share(), check(), install() } of an app of its own, or null
+//   platform.keepAwake(on)               the screen stays on during long work
 //   platform.readDiagram(blob)           -> Promise<{fen, flipped, sideToMove}>  or null if unavailable
 //   platform.tidy([{id, text, after, fen}]) -> Promise<[{id, text}]>  comments with their layout cleaned up, or null
 //   platform.onChange(fn)                                    called when the above become available
@@ -29,10 +34,20 @@ function anchorSave(filename, data, mime) {
   return Promise.resolve();
 }
 
+// Browsers keep the pieces of a Blob on disk once they add up
+async function anchorStream(filename, mime) {
+  const parts = [];
+  return { write: b => { parts.push(new Blob([b])); }, close: () => platform.save(filename, new Blob(parts, { type: mime }), mime) };
+}
+
 export const platform = {
   hosted: self.claude?.use ? 'claude.ai' : 'standalone',
   canSave: !self.claude?.use,           // on claude.ai, only once the downloads capability answers
   save: cfg.save || anchorSave,
+  saveStream: cfg.saveStream || anchorStream,
+  source: cfg.source || null,
+  app: cfg.app || null,
+  keepAwake: cfg.keepAwake || (() => { }),
   readDiagram: cfg.readDiagram || null,
   tidy: cfg.tidy || null,
   inBookscan: !!cfg.inBookscan,

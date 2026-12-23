@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Bookscan"
-include(":app")
+include(":app", ":board", ":chess")

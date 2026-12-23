@@ -1,5 +1,6 @@
 // The PGN files in a folder on the NAS (bookscan/pgns.py), listed in the library (shelf.js). A file is fetched when it is
-// opened and then stays in the library, so it also opens without the NAS.
+// opened and then stays in the library, so it also opens without the NAS. The chess app answers the same two addresses
+// with a folder on the phone.
 
 export const MAX_SIZE = 40 * 1024 * 1024;
 

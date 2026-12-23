@@ -7,7 +7,8 @@ import { store } from './store.js';
 import { SAMPLE, SAMPLE_TITLE, textToBlocks } from './sample.js';
 import { Trainer } from './trainer.js';
 import { platform } from './platform.js';
-import { exportLibrary, importLibrary } from './library.js';
+import { exportLibrary, importLibrary, isLibrary } from './library.js';
+import { openZip } from './zip.js';
 import { openLesson, moveProgress } from './lesson.js';
 import { commentKey } from './comments.js';
 import { readPgn, decodePgn, looksLikePgn, MAX_GAMES } from './pgn.js';
@@ -79,7 +80,7 @@ const hero = Chessground($('#heroBoard'), { viewOnly: true, coordinates: false, 
 new ResizeObserver(() => hero.redrawAll()).observe($('#heroBoard'));
 
 // ---------- library ----------
-let shelf = checkShelf(ls.get('shelf', null)), nasFiles = ls.get('nasFiles', null) || [], nasAsked = 0, nasThere = false;
+let shelf = checkShelf(ls.get('shelf', null)), nasFiles = platform.source ? ls.get('nasFiles', null) || [] : [], nasAsked = 0, nasThere = false;
 let items = [], shown = [], limit = 0, picked = null;      // picked: the ids ticked while choosing several books
 const saveShelf = () => ls.set('shelf', shelf);
 const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -98,6 +99,7 @@ async function renderLibrary() {
   const last = items.filter(x => x.opened).sort((a, b) => b.opened - a.opened)[0];
   $('#resume').hidden = !last;
   if (last) { $('#resume').dataset.id = last.id; $('#resume').innerHTML = `${cover(last.title)}<span class="bookText"><small>Carry on with</small><b>${esc(last.title)}</b><small>${esc(ls.get('pos:' + last.id, null)?.title || '')}</small></span><span class="go" aria-hidden="true">›</span>`; }
+  renderKeep();
   renderShelf();
 }
 const sortText = v => v.sort.map(([f]) => FIELDS[f].name).join(', then ') || 'Title';
@@ -129,7 +131,7 @@ function bookRow(x, v) {
   if (main === 'opened' ? x.opened : x.added) facts.push(main === 'opened' ? 'opened ' + dayName(x.opened).replace(/^[TY]/, c => c.toLowerCase()) : 'added ' + dayName(x.added).replace(/^[TY]/, c => c.toLowerCase()));
   if (main === 'size' && x.size) facts.push(kb(x.size));
   if (main === 'place' && x.place && !v.headings) facts.push(x.place);
-  const state = x.book && x.file && !isSame(x.book, x.file) ? 'Changed on the NAS' : '';
+  const state = x.book && x.file && !isSame(x.book, x.file) ? `Changed ${platform.source?.away ? 'on ' : 'in '}${platform.source?.where}` : '';
   return `<div class="book${picked?.has(x.id) ? ' picked' : ''}" data-id="${esc(x.id)}">
     <button type="button" class="bookOpen" ${picked ? `aria-pressed="${picked.has(x.id)}"` : ''}>${cover(x.title)}<span class="bookText"><b>${esc(x.title)}</b><small>${esc(facts.join(' · '))}</small>${state ? `<small class="warn">${state}</small>` : ''}</span></button>
     ${picked ? `<span class="tick" aria-hidden="true">${picked.has(x.id) ? '✓' : ''}</span>` : '<button type="button" class="bookMenu" aria-label="Folders and more">⋮</button>'}</div>`;
@@ -173,7 +175,7 @@ $('#editBtn').onclick = () => {
 function bookMenu(list) {
   const one = list.length === 1 && !picked ? list[0] : null, inAll = id => list.every(x => (shelf.in[x.id] || []).includes(id));
   openDialog(`<h2>${one ? esc(one.title) : `${list.length} book${list.length === 1 ? '' : 's'}`}</h2>
-    ${one ? `<p class="muted small">${esc([one.type, one.book?.stats && `${one.book.stats.games} games, ${one.book.stats.moves} moves`, one.size && kb(one.size), one.file ? 'NAS: ' + one.file.path : 'On this device'].filter(Boolean).join(' · '))}</p>` : ''}
+    ${one ? `<p class="muted small">${esc([one.type, one.book?.stats && `${one.book.stats.games} games, ${one.book.stats.moves} moves`, one.size && kb(one.size), one.file ? `${platform.source.tag}: ` + one.file.path : 'On this device'].filter(Boolean).join(' · '))}</p>` : ''}
     <form id="inForm"><b>Folders</b>${shelf.folders.map(f => `<label class="check"><input type="checkbox" value="${esc(f.id)}" ${inAll(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('')}
     <input id="inNew" type="text" maxlength="60" placeholder="New folder" aria-label="New folder">
     <div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" data-close type="button">Cancel</button>${one?.book ? `<button id="delBook" class="btn" type="button">${one.file ? 'Remove the copy on this device' : 'Remove'}</button>` : ''}</div></form>`, { focus: false });
@@ -254,8 +256,9 @@ function progressDialog(title) {
 }
 async function importFile(file) {
   if (/\.pgn(\.txt)?$/i.test(file.name) || /pgn/i.test(file.type) || (/\.txt$|^[^.]*$/i.test(file.name) && looksLikePgn(await file.slice(0, 4000).text()))) return importPgn(decodePgn(new Uint8Array(await file.arrayBuffer())), file.name.replace(/\.(pgn|txt)/gi, ''));
+  if (/\.zip$/i.test(file.name) || file.type === 'application/zip') return openSaved(file);
   const kind = /\.pdf$/i.test(file.name) || file.type === 'application/pdf' ? 'pdf' : /\.epub$/i.test(file.name) || file.type === 'application/epub+zip' ? 'epub' : null;
-  if (!kind) { toast(`${file.name}: only PGN, EPUB and PDF files can be opened`); return; }
+  if (!kind) { toast(`${file.name}: only PGN, EPUB, PDF and .zip files can be opened`); return; }
   const prog = progressDialog(`Opening ${file.name}`);
   try {
     const res = kind === 'epub' ? await readEpub(file, { onProgress: prog }) : await readPdf(file, { onProgress: prog });
@@ -317,29 +320,33 @@ async function tidyBook(rec) {
 }
 // ---------- the PGN folder on the NAS ----------
 async function showNas(fresh) {
-  if (!platform.inBookscan) return;
+  if (!platform.source) return;
+  const { where, choose } = platform.source;
   const ask = ++nasAsked, info = $('#shelfInfo');
   const say = (text, again) => { info.textContent = text + ' '; if (again) { const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = 'Look again'; b.onclick = () => showNas(true); info.append(b); } };
-  say(nasFiles.length && !fresh ? '' : 'Looking for PGN files on your NAS…');
+  say(nasFiles.length && !fresh ? '' : `Looking for PGN files ${choose ? 'in' : 'on'} ${where}…`);
   try {
     const got = await listFiles(fresh); if (ask !== nasAsked) return;
     nasFiles = got.files; ls.set('nasFiles', got.files.length ? got.files : null);
     if (!got.server) say('');
+    else if (choose && !got.folder) say('The folder you chose can no longer be read. Choose it again.');
     else if (!got.folder) say('To see the PGN files of a folder on your NAS here, add it to the NAS\'s docker-compose.yml under "volumes", for example "- /volume1/Chess:/pgn:ro", and recreate the container.');
-    else say(nasFiles.length ? `${nasFiles.length} from your NAS.` : 'There are no PGN files in the folder on your NAS yet.', true);
+    else say(nasFiles.length ? `${nasFiles.length} from ${where}.` : choose ? 'There are no PGN files in your folder.' : 'There are no PGN files in the folder on your NAS yet.', true);
     nasThere = got.server;
+    if (choose) $('#folderBtn').textContent = got.server ? 'Choose another folder' : 'Choose a folder with PGN files';
   } catch (err) {
     if (ask !== nasAsked) return;
     say(err.message + (nasFiles.length ? ' Books you opened before still open.' : ''), true);
   }
   await renderLibrary();
+  if (platform.source.away && nasFiles.length && notHere().length) { const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = 'Download all'; b.onclick = () => $('#keepAll').click(); info.append(' ', b); }
 }
 async function openNas(file) {
   if (!file) return;
   const id = nasId(file.path), name = fileTitle(file.path), old = await store.get(id).catch(() => null);
   if (isSame(old, file)) return openStored(id, old);
   if (file.size > MAX_SIZE) { toast('This file is too big to open here. Split it into files of up to 40 MB.', 6000); return; }
-  progressDialog(`Opening ${name}`)(.2, 'Getting the file from your NAS…');
+  progressDialog(`Opening ${name}`)(.2, 'Getting the file…');
   try {
     const text = decodePgn(await readFile(file.path));
     await importPgn(text, name, { id, path: file.path, size: file.size, changed: file.changed });
@@ -387,20 +394,133 @@ addEventListener('dragleave', () => { if (--dragN <= 0) { dragN = 0; document.bo
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', async e => { e.preventDefault(); dragN = 0; document.body.classList.remove('drag'); for (const f of e.dataTransfer.files) await importFile(f); });
 
-$('#exportLib').onclick = async () => {
-  const prog = progressDialog('Exporting your library');
-  try {
-    const blob = await exportLibrary(prog, shelf);
-    closeDialog();
-    await platform.save(`chess-book-lessons-${new Date().toLocaleDateString('sv')}.zip`, blob, 'application/zip');
-  } catch (err) { closeDialog(); toast('Export not saved' + (err?.message ? ': ' + err.message : '')); }
+// ---------- all books at once ----------
+// Long work that can be stopped: work(show, stopped). What is done by then stays done.
+async function longWork(title, work) {
+  let stop = false;
+  openDialog(`<h2>${esc(title)}</h2><div class="progress"><i id="pbar"></i></div><p id="pmsg" class="muted">Starting…</p><div class="row"><button id="lStop" class="btn" type="button">Stop</button></div>`, { closable: false });
+  $('#lStop').onclick = e => { stop = true; e.target.disabled = true; e.target.textContent = 'Stopping…'; };
+  platform.keepAwake(true);
+  try { return await work((f, msg) => { if ($('#pbar')) { $('#pbar').style.width = Math.round(f * 100) + '%'; $('#pmsg').textContent = msg; } }, () => stop); }
+  finally { platform.keepAwake(false); closeDialog(); }
+}
+const newRec = (id, title, pgn, more) => ({ id, title, author: '', kind: 'pgn', pgn, blocks: [], settings: { lang: 'en', custom: {}, overrides: {} }, added: Date.now(), ...more });
+const notHere = () => items.filter(x => x.file && !isSame(x.book, x.file));
+// Copies every PGN of the collection into this device's library, without opening them. A new file is only read when it
+// is opened; for one that changed, the training record moves to the new version now.
+async function keepAll(show, stopped) {
+  const todo = notHere(), skipped = [];
+  let done = 0, failed = 0;
+  for (const [i, { file, title }] of todo.entries()) {
+    if (stopped()) break;
+    show(i / todo.length, `${i + 1} of ${todo.length}: ${title}`);
+    if (file.size > MAX_SIZE) { skipped.push(`${title} (too big)`); continue; }
+    try {
+      const text = decodePgn(await readFile(file.path)), id = nasId(file.path), nas = { path: file.path, size: file.size, changed: file.changed };
+      failed = 0;
+      if (!looksLikePgn(text)) { skipped.push(`${title} (not a PGN)`); continue; }
+      const old = await store.get(id).catch(() => null);
+      if (old) {
+        const before = parse(old), rec = Object.assign(old, { pgn: text, nas }), after = parse(rec), p = await store.progress(id);
+        moveProgress(before, after, p); await store.saveProgress(p); await saveRec(rec, after);
+      } else await store.put(newRec(id, fileTitle(file.path), text, { nas }));
+      done++;
+    } catch (err) {
+      if (err?.name === 'QuotaExceededError') throw new Error('This device has no room left for more books.');
+      skipped.push(`${title} (${err?.message || err})`);
+      if (++failed === 3) throw new Error(`Stopped, because ${platform.source.where} did not answer: ${err?.message || err}`);
+    }
+  }
+  return { done, skipped, left: stopped() ? todo.length - done - skipped.length : 0 };
+}
+function tellKept({ done, skipped, left }) {
+  if (!skipped.length) return toast(left ? `${done} books saved here, ${left} to go. Start it again to carry on.` : `${done} book${done === 1 ? '' : 's'} saved on this device`, 5000);
+  openDialog(`<h2>${done} book${done === 1 ? '' : 's'} saved, ${skipped.length} left out</h2><ul class="small">${skipped.slice(0, 50).map(t => `<li>${esc(t)}</li>`).join('')}${skipped.length > 50 ? `<li>and ${skipped.length - 50} more</li>` : ''}</ul><div class="row"><button class="btn" data-close type="button">Close</button></div>`);
+}
+const failedDialog = (title, err) => openDialog(`<h2>${esc(title)}</h2><p>${esc(err?.message || err)}</p><div class="row"><button class="btn" data-close type="button">Close</button></div>`);
+function renderKeep() {
+  const n = notHere().length, all = nasFiles.length;
+  $('#keepRow').hidden = !platform.source?.away || !all;
+  $('#keepText').textContent = n ? `${all - n} of the ${all} PGN files on ${platform.source.where} are on this device. Get the rest to open them all without a connection.` : `All ${all} PGN files from ${platform.source?.where} are on this device, and open without a connection.`;
+  $('#keepAll').hidden = !n; $('#keepAll').textContent = `Get ${n === all ? 'all' : 'the other'} ${n}`;
+}
+$('#keepAll').onclick = async () => {
+  try { tellKept(await longWork('Downloading your books', keepAll)); } catch (err) { failedDialog('Not all books were downloaded', err); }
+  renderLibrary();
 };
-$('#importLib').addEventListener('change', async e => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  const prog = progressDialog('Importing a library');
-  try { const { books: n, shelf: joined } = await importLibrary(f, prog, shelf); shelf = checkShelf(joined); saveShelf(); closeDialog(); toast(`${n} book${n === 1 ? '' : 's'} imported`); renderLibrary(); }
-  catch (err) { closeDialog(); toast('Import failed: ' + (err?.message || err), 5000); }
-});
+$('#exportLib').onclick = async () => {
+  try {
+    const kept = await longWork('Saving all your books', async (show, stopped) => {
+      const got = notHere().length ? await keepAll((f, m) => show(f / 2, m), stopped) : null;
+      if (stopped()) return got;
+      const to = await platform.saveStream(`chess-books-${new Date().toLocaleDateString('sv')}.zip`, 'application/zip');
+      const sink = { write: b => { if (stopped()) throw new Error('Stopped'); return to.write(b); } };
+      await exportLibrary(sink, (f, m) => show(got ? .5 + f / 2 : f, m), shelf);
+      await to.close();
+      return got;
+    });
+    if (kept?.skipped.length) tellKept(kept);
+  } catch (err) { if (err?.message !== 'Stopped') failedDialog('Your books were not saved', err); }
+  renderLibrary();
+};
+// A .zip: a library saved above, or just some PGN files packed together
+async function openSaved(file) {
+  try {
+    const n = await longWork(`Opening ${file.name}`, async (show, stopped) => {
+      const zip = await openZip(file);
+      if (isLibrary(zip)) { const r = await importLibrary(zip, show, shelf); shelf = checkShelf(r.shelf); saveShelf(); return r.books; }
+      const pgns = zip.names.filter(x => /\.pgn$/i.test(x) && !/(^|\/)(\.|__MACOSX)/.test(x));
+      if (!pgns.length) throw new Error('There are no PGN files in it');
+      let n = 0;
+      for (const [i, name] of pgns.entries()) {
+        if (stopped()) break;
+        show(i / pgns.length, `${i + 1} of ${pgns.length}: ${fileTitle(name)}`);
+        const text = decodePgn(await zip.bytes(name)), id = 'zip-' + commentKey(name + '\n' + text);   // opened twice, it is still one book
+        if (!looksLikePgn(text) || items.some(x => x.id === id)) continue;
+        await store.put(newRec(id, fileTitle(name), text)); n++;
+      }
+      return n;
+    });
+    showView('library'); toast(n ? `${n} book${n === 1 ? '' : 's'} added` : 'These books were already here', 4000);
+  } catch (err) { failedDialog(`Could not open ${file.name}`, err); renderLibrary(); }
+}
+$('#importLib').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) openSaved(f); });
+
+// ---------- the chess app: its folder, files opened from other apps, updates ----------
+if (platform.source?.choose) {
+  $('#folderRow').hidden = false;
+  $('#folderBtn').onclick = () => platform.source.choose();
+  self.chessFolder = () => { nasFiles = []; showView('library'); showNas(true); };
+}
+if (platform.app) {
+  const app = platform.app;
+  document.title = $('#brandName').textContent = app.name;
+  $('#about').hidden = false;
+  $('#aboutText').textContent = `${app.name} ${app.version}. Everything works offline, and your books stay on this phone.`;
+  $('#aboutSource').textContent = app.source;
+  $('#shareApp').onclick = () => app.share();
+  let asked = false;
+  $('#updCheck').onclick = () => { asked = true; app.check(); };
+  $('#updGo').onclick = () => { asked = true; app.install(); };
+  // called by the app: { state, version, percent, message }
+  self.chessUpdate = u => {
+    const busy = u.state === 'downloading' || u.state === 'installing';
+    const text = { checking: 'Looking for an update…', none: 'You have the latest version.', available: `Version ${u.version} is available.`, downloading: `Downloading version ${u.version}… ${u.percent}%`, installing: 'Installing…', failed: u.message }[u.state] || '';
+    // without a connection the check at the start fails: that is no news
+    $('#updText').textContent = u.state === 'failed' && !asked ? '' : text;
+    $('#updBar').hidden = !busy && u.state !== 'available' && !(u.state === 'failed' && asked && !$('#updBar').hidden);
+    $('#updBarText').textContent = text; $('#updGo').hidden = busy;
+  };
+  // Files another app hands over ("Open with", "Share")
+  self.chessIncoming = async () => {
+    for (const f of JSON.parse(self.ChessApp.incoming())) {
+      try {
+        const r = await fetch(f.url); if (!r.ok) throw new Error('The other app did not hand it over.');
+        await importFile(new File([await r.blob()], f.name, { type: f.type }));
+      } catch (err) { failedDialog(`Could not open ${f.name}`, err); }
+    }
+  };
+}
 $('#sampleBtn').onclick = () => openSample();
 async function openSample() {
   const list = await store.list().catch(() => []);
@@ -442,7 +562,7 @@ async function openStored(id, rec) {
 }
 async function openBook(id, rec, P) {
   rec = rec || await store.get(id);
-  if (!rec) { toast('That book is no longer in this browser'); return; }
+  if (!rec) { toast('That book is no longer on this device'); return; }
   for (const u of S.urls) URL.revokeObjectURL(u); S.urls = [];
   S.rec = rec; S.pdf = null;
   S.P = P || parse(rec);
@@ -926,10 +1046,15 @@ $('#posResults').addEventListener('click', async e => {
     return;
   }
   if (q.get('home')) return showView('library');
+  if (platform.app) {
+    const waiting = self.ChessApp.hasIncoming();
+    platform.app.check();
+    if (waiting) { showView('library'); await showNas(); return self.chessIncoming(); }
+  }
   const last = ls.get('lastBook', null);
   const list = ok ? await store.list().catch(() => []) : [];
   if (last && ls.get('view', 'study') === 'study' && list.some(b => b.id === last)) openBook(last);
-  else if (!list.length) openSample();
+  else if (!list.length && !platform.app) openSample();
   else showView('library');
 })();
 }

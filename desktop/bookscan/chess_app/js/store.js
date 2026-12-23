@@ -1,4 +1,4 @@
-// Local library in IndexedDB: books never leave this browser.
+// Local library in IndexedDB: books never leave this device.
 const DB = 'chess-book-lessons', VER = 1;
 let dbp = null;
 function open() {

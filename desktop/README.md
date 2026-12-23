@@ -118,6 +118,8 @@ device. Sort by any number of things in turn, put books in folders of your own (
 with its filters as a view; folders and views stay on the device and go along in a library export. Give the
 folder to the server as a volume in `docker-compose.yml` (`- /volume1/Chess:/pgn:ro`) and recreate the container.
 New files show up by themselves; a file you opened stays on the device, so it also opens without the NAS.
+**Download all my books** copies every PGN of the NAS to the device, or saves all books as one .zip (PGN and PDF files,
+folders, views and training records) that this library and the Chess Books app can open.
 
 The arrows above the text open a large reading view; a tapped move then shows a small board under the text.
 

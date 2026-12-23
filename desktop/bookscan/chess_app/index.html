@@ -14,7 +14,7 @@
   <a id="backLink" class="ghost" hidden>Back to Bookscan</a>
   <button id="homeBtn" class="brand" type="button" aria-label="Library">
     <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M5 21h14v-2H5zm2-3h10l-1.2-6.2 1.7-1.8-1.4-3.6L14 7.6V6h1V4h-2V2h-2v2H9v2h1v1.6L7.9 6.4 6.5 10l1.7 1.8z"/></svg>
-    <span>Chess book lessons</span>
+    <span id="brandName">Chess book lessons</span>
   </button>
   <div id="bookTitle" class="booktitle"></div>
   <button id="settingsBtn" class="ghost iconBtn" type="button" aria-label="Book settings" title="Book settings" hidden>
@@ -25,17 +25,19 @@
 <main>
   <!-- LIBRARY -->
   <section id="library" class="view">
+    <div id="updBar" class="updBar" hidden><span id="updBarText"></span><button id="updGo" class="btn primary" type="button">Update</button></div>
     <div id="add" class="hero">
       <div class="heroText">
         <h1>Your chess books, on a live board</h1>
-        <p>Open a PGN, EPUB or PDF. Every move in the text becomes clickable, variations go into a proper move tree, Stockfish analyses any position, and the book turns into exercises and line drills. Books stay in this browser: nothing is uploaded.</p>
+        <p>Open a PGN, EPUB or PDF. Every move in the text becomes clickable, variations go into a proper move tree, Stockfish analyses any position, and the book turns into exercises and line drills. Books stay on this device: nothing is uploaded.</p>
         <div class="row">
           <label class="btn primary" for="fileIn">Open PGN, EPUB or PDF</label>
-          <input id="fileIn" type="file" accept=".pgn,.epub,.pdf,application/x-chess-pgn,application/vnd.chess-pgn,application/epub+zip,application/pdf" multiple hidden>
+          <input id="fileIn" type="file" accept=".pgn,.zip,.epub,.pdf,application/x-chess-pgn,application/vnd.chess-pgn,application/epub+zip,application/pdf" multiple hidden>
           <button id="pasteBtn" class="btn" type="button">Paste text</button>
           <button id="sampleBtn" class="btn" type="button">Open the sample lesson</button>
         </div>
         <label id="tidyRow" class="check" hidden><input id="tidyFirst" type="checkbox"> Let Claude tidy the text of a PGN before it opens (slower)</label>
+        <div id="folderRow" class="row" hidden><button id="folderBtn" class="btn" type="button">Choose a folder with PGN files</button></div>
         <p id="tidyHint" class="muted small" hidden>Claude can also tidy the text of a PGN. To turn that on, choose a Claude reader in Bookscan's settings.</p>
         <p id="dropHint" class="muted small">Or drop files anywhere on this page.</p>
       </div>
@@ -64,13 +66,23 @@
         </form>
         <div id="posResults" class="results"></div>
       </details>
-      <details class="more"><summary>Move the library to another device</summary>
-        <p class="muted small">A .zip of the books on this device with their training records, and of your folders and views.</p>
+      <details class="more" id="allBooks"><summary>Download all my books</summary>
+        <div id="keepRow" hidden>
+          <p id="keepText" class="muted small"></p>
+          <div class="row"><button id="keepAll" class="btn primary" type="button"></button></div>
+        </div>
+        <p class="muted small">Or get everything as one .zip: your PGN and PDF files, with your folders, views and training records. Open it here again, or on another device or app, to have it all there.</p>
         <div class="row">
-          <button id="exportLib" class="btn" type="button" data-needs-save hidden>Export library</button>
-          <label class="btn" for="importLib">Import library</label>
+          <button id="exportLib" class="btn" type="button" data-needs-save hidden>Save all as files</button>
+          <label class="btn" for="importLib">Open a saved .zip</label>
           <input id="importLib" type="file" accept=".zip,application/zip" hidden>
         </div>
+      </details>
+      <details class="more" id="about" hidden><summary>About this app</summary>
+        <p id="aboutText" class="small"></p>
+        <div class="row"><button id="updCheck" class="btn" type="button">Look for an update</button><button id="shareApp" class="btn" type="button">Share this app</button></div>
+        <p id="updText" class="muted small" role="status"></p>
+        <p class="muted small">Contains Stockfish and chessground (GNU GPL 3), chess.js (BSD), pdf.js (Apache 2.0) and JSZip (MIT). Source code and licences: <span id="aboutSource"></span></p>
       </details>
     </div>
   </section>

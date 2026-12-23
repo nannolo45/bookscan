@@ -13,7 +13,7 @@ Made for digitizing wargame rulebooks and other illustrated books.
 | | |
 |---|---|
 | [`desktop/`](desktop) | Desktop app for Windows and Linux, the processing server, and its Docker image for a NAS |
-| [`android/`](android) | Android app: scan pages with the camera, process on the phone or on your server |
+| [`android/`](android) | Android app: scan pages with the camera, process on the phone or on your server. Also **Chess Books**, the chess board as an app of its own |
 
 ## Download
 
@@ -22,6 +22,7 @@ Get the builds from [Releases](../../releases) ("latest build" is updated on eve
 * `Bookscan-Setup.exe`: Windows installer
 * `Bookscan-linux-x86_64.tar.gz` or `Bookscan-x86_64.AppImage`: Linux
 * `Bookscan.apk`: Android (allow "install unknown apps" for your browser or file manager)
+* `ChessBooks.apk`: Chess Books for Android, see below
 
 The Android app updates itself: each time it opens it checks the "latest build" release
 (`version.json`) and offers an **Update** button. The first update asks you to allow Bookscan
@@ -32,6 +33,20 @@ Updates need the repository secrets `ANDROID_KEYSTORE_B64` and `ANDROID_KEYSTORE
 every build is signed with the same key (without them CI skips `version.json`).
 
 Every push builds all three with GitHub Actions (see the Actions tab).
+
+## Chess Books
+
+The chess board of Bookscan as a small Android app of its own (Android 8 or newer), made to give to friends: it needs
+no server, no Claude and no Google Play services, and works offline. Install
+[ChessBooks.apk](https://github.com/nannolo45/bookscan/releases/download/latest/ChessBooks.apk); it updates itself the
+same way as Bookscan.
+
+* Opens PGN, EPUB and PDF files, also from "Open with" and "Share" in other apps, or lists every PGN in a folder of the phone.
+* Stockfish analysis, variations, exercises and line drills, all on the phone.
+* **Download all my books** in Bookscan's chess library makes one .zip of every book, with folders and training records.
+  Open that .zip in Chess Books to have it all there. A .zip with just PGN files works too.
+
+Scanning paper books stays in Bookscan. Both apps use the same board (`desktop/bookscan/chess_app`).
 
 ## Process on a NAS
 

@@ -14,4 +14,10 @@ Requires JDK 17+ and the Android SDK (platform 35). Then:
 
     ./gradlew assembleRelease
 
-The APK is `app/build/outputs/apk/release/app-release.apk` (signed with the debug key, for personal sideloading).
+The APKs are `app/build/outputs/apk/release/app-release.apk` and `chess/build/outputs/apk/release/chess-release.apk` (signed with the debug key, for personal sideloading).
+
+## Modules
+
+* `app`: Bookscan.
+* `chess`: Chess Books, the chess board as an app of its own.
+* `board`: what both share, the board view (packed from `desktop/bookscan/chess_app`) and self-updating.
