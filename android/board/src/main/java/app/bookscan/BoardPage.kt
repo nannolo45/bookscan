@@ -1,6 +1,7 @@
 package app.bookscan
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -99,6 +100,8 @@ class BoardFiles(private val context: Context, private val page: WebView) {
     private val saving = ConcurrentHashMap<Int, Saving>()
     private val next = AtomicInteger()
     private val main = Handler(Looper.getMainLooper())
+    /** What was last saved to Downloads. */
+    @Volatile private var download: Uri? = null
 
     @JavascriptInterface
     fun saveStart(name: String, mime: String): Int {
@@ -128,13 +131,12 @@ class BoardFiles(private val context: Context, private val page: WebView) {
         s.out.close()
         // The whole library goes to Downloads, a single game to whatever app it is meant for
         if (s.mime == "application/zip" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            toDownloads(s); s.file.delete()
-            main.post { Toast.makeText(context, "Saved to Downloads: ${s.file.name}", Toast.LENGTH_LONG).show() }
-        } else main.post { shareFile(context, s.file, s.mime) }
+            download = toDownloads(s); s.file.delete()
+        } else { download = null; main.post { shareFile(context, s.file, s.mime) } }
         null
     } catch (e: Exception) { "The phone could not save the file: ${e.message}" }
 
-    private fun toDownloads(s: Saving) {
+    private fun toDownloads(s: Saving): Uri {
         val files = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, s.file.name)
@@ -145,6 +147,30 @@ class BoardFiles(private val context: Context, private val page: WebView) {
         try {
             files.openOutputStream(uri)!!.use { o -> s.file.inputStream().use { it.copyTo(o) } }
         } catch (e: Exception) { files.delete(uri, null, null); throw e }
+        return uri
+    }
+
+    /** The name the last file got in Downloads (Android numbers a second one), or nothing if it was shared instead. */
+    @JavascriptInterface
+    fun downloadName(): String? = download?.let { uri ->
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull()
+    }
+
+    @JavascriptInterface
+    fun openDownloads() {
+        main.post {
+            runCatching { context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                .onFailure { Toast.makeText(context, "Open your Files app and look in Downloads", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    @JavascriptInterface
+    fun shareDownload() {
+        val uri = download ?: return
+        main.post { shareUri(context, uri, downloadName() ?: "your books", "application/zip") }
     }
 
     /** The screen stays on while many books are copied: Android pauses the page when it goes dark. */
@@ -152,12 +178,14 @@ class BoardFiles(private val context: Context, private val page: WebView) {
     fun keepAwake(on: Boolean) { main.post { page.keepScreenOn = on } }
 }
 
-fun shareFile(context: Context, file: File, mime: String) {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+fun shareFile(context: Context, file: File, mime: String) =
+    shareUri(context, FileProvider.getUriForFile(context, "${context.packageName}.files", file), file.name, mime)
+
+private fun shareUri(context: Context, uri: Uri, name: String, mime: String) {
     val send = Intent(Intent.ACTION_SEND).apply {
         type = mime; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    context.startActivity(Intent.createChooser(send, "Share ${file.name}"))
+    context.startActivity(Intent.createChooser(send, "Share $name"))
 }
 
 /** Serves what [open] finds under a path, for files that come from other apps. */

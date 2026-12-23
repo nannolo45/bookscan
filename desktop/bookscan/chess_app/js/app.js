@@ -14,6 +14,7 @@ import { commentKey } from './comments.js';
 import { readPgn, decodePgn, looksLikePgn, MAX_GAMES } from './pgn.js';
 import { batches, tidyBatches } from './tidy.js';
 import { listFiles, readFile, titleOf as fileTitle, isSame, MAX_SIZE } from './collection.js';
+import { RepView } from './repview.js';
 import { FIELDS, ALL, checkShelf, allBooks, shownTitle, arrange, dayName, nasId } from './shelf.js';
 
 {
@@ -75,6 +76,26 @@ function onBoardMove(orig, dest) {
   goTo(S.g, child, { follow: true });
 }
 
+// ---------- repertoires ----------
+const reps = new RepView({
+  S, $, esc, ls, toast, openDialog, closeDialog, getEngine, miniBoard, showView,
+  save: (...a) => platform.save(...a),
+  // a PGN file whose games go straight into a repertoire
+  readGames: async f => {
+    const title = f.name.replace(/\.(pgn|txt)$/i, ''), { book } = readPgn(decodePgn(new Uint8Array(await f.arrayBuffer())), title);
+    if (!book.linked) throw new Error('There are no chess moves in it');
+    return { title, games: book.games };
+  },
+  openInBook: async (src, fen, san) => {
+    const rec = src.book && await store.get(src.book).catch(() => null);
+    if (!rec) return toast(`${src.title} is not on this device`);
+    await openStored(rec.id, rec); switchTab('book');
+    const hits = (S.P.index.get(posKey(fen)) || []).map(([g, n]) => [S.P.games[g], S.P.games[g].byId.get(n).kids.find(k => k.san === san)]).filter(h => h[1]);
+    const hit = hits.find(([g]) => g.title === src.game) || hits[0];
+    if (hit) goTo(hit[0], hit[1]);
+  }
+});
+
 // ---------- hero board on the library page ----------
 const hero = Chessground($('#heroBoard'), { viewOnly: true, coordinates: false, fen: 'r1b1kb1r/p2nqppp/2p2n2/1B2p1B1/4P3/1Q6/PPP2PPP/2KR3R b kq - 1 11' });
 new ResizeObserver(() => hero.redrawAll()).observe($('#heroBoard'));
@@ -99,6 +120,7 @@ async function renderLibrary() {
   const last = items.filter(x => x.opened).sort((a, b) => b.opened - a.opened)[0];
   $('#resume').hidden = !last;
   if (last) { $('#resume').dataset.id = last.id; $('#resume').innerHTML = `${cover(last.title)}<span class="bookText"><small>Carry on with</small><b>${esc(last.title)}</b><small>${esc(ls.get('pos:' + last.id, null)?.title || '')}</small></span><span class="go" aria-hidden="true">›</span>`; }
+  await reps.load(); reps.renderList();
   renderKeep();
   renderShelf();
 }
@@ -232,11 +254,13 @@ $('#sortBtn').onclick = () => {
 };
 
 function showView(v) {
-  document.body.classList.toggle('studying', v === 'study');
+  document.body.classList.toggle('studying', v !== 'library');
   if (v !== 'study') setReading(false);
-  $('#library').hidden = v !== 'library'; $('#study').hidden = v !== 'study';
-  $('#settingsBtn').hidden = v !== 'study';
-  if (v === 'library') { picked = null; $('#bookTitle').textContent = ''; if (engine) engine.stop(); renderLibrary(); showNas(); }
+  $('#library').hidden = v !== 'library'; $('#study').hidden = v !== 'study'; $('#rep').hidden = v !== 'rep';
+  $('#settingsBtn').hidden = v === 'library';
+  if (engine) engine.stop();
+  if (v === 'study') { $('#bookTitle').textContent = S.rec?.title || ''; reps.mark(S.node); if (S.node) analyse(); }
+  if (v === 'library') { picked = null; $('#bookTitle').textContent = ''; renderLibrary(); showNas(); }
   ls.set('view', v);
 }
 $('#homeBtn').onclick = () => showView('library');
@@ -245,6 +269,7 @@ self.bookscanBack = () => {
   if (!$('#overlay').hidden) { if ($('#overlay').dataset.closable) closeDialog(); return true; }
   if (picked) { picked = null; renderShelf(true); return true; }
   if (closeReading()) return true;
+  if (!$('#rep').hidden) return reps.goBack();
   if ($('#study').hidden || new URLSearchParams(location.search).get('lesson')) return false;
   showView('library'); return true;
 };
@@ -433,15 +458,21 @@ async function keepAll(show, stopped) {
   }
   return { done, skipped, left: stopped() ? todo.length - done - skipped.length : 0 };
 }
+const leftOut = l => l.length ? `<p>${l.length} left out:</p><ul class="small">${l.slice(0, 50).map(t => `<li>${esc(t)}</li>`).join('')}${l.length > 50 ? `<li>and ${l.length - 50} more</li>` : ''}</ul>` : '';
+function tellSaved(file, skipped = []) {
+  openDialog(`<h2>Your books are saved</h2><p>They are in the <b>Downloads</b> folder of this phone, in one file:</p><p><b>${esc(file.name)}</b></p><p class="muted small">Open the Files app (My Files on some phones) and choose Downloads. The Chess Books app opens this file as it is.</p>${leftOut(skipped)}<div class="row"><button id="savedShow" class="btn primary" type="button">Open Downloads</button><button id="savedShare" class="btn" type="button">Share</button><button class="btn" data-close type="button">Close</button></div>`);
+  $('#savedShow').onclick = file.show; $('#savedShare').onclick = file.share;
+}
 function tellKept({ done, skipped, left }) {
-  if (!skipped.length) return toast(left ? `${done} books saved here, ${left} to go. Start it again to carry on.` : `${done} book${done === 1 ? '' : 's'} saved on this device`, 5000);
-  openDialog(`<h2>${done} book${done === 1 ? '' : 's'} saved, ${skipped.length} left out</h2><ul class="small">${skipped.slice(0, 50).map(t => `<li>${esc(t)}</li>`).join('')}${skipped.length > 50 ? `<li>and ${skipped.length - 50} more</li>` : ''}</ul><div class="row"><button class="btn" data-close type="button">Close</button></div>`);
+  if (!skipped.length && left) return toast(`${done} books saved here, ${left} to go. Start it again to carry on.`, 5000);
+  openDialog(`<h2>${done} book${done === 1 ? ' is' : 's are'} on this device</h2><p>You find ${done === 1 ? 'it' : 'them'} under <b>Your books</b>, also without a connection. They are kept inside the app, so there are no files to look for.</p>${leftOut(skipped)}<p class="muted small">Do you want files you can copy or share? Save them all as one .zip.</p><div class="row"><button class="btn primary" data-close type="button">OK</button><button id="keptZip" class="btn" type="button">Save all as files</button></div>`);
+  $('#keptZip').onclick = () => { closeDialog(); $('#exportLib').click(); };
 }
 const failedDialog = (title, err) => openDialog(`<h2>${esc(title)}</h2><p>${esc(err?.message || err)}</p><div class="row"><button class="btn" data-close type="button">Close</button></div>`);
 function renderKeep() {
   const n = notHere().length, all = nasFiles.length;
   $('#keepRow').hidden = !platform.source?.away || !all;
-  $('#keepText').textContent = n ? `${all - n} of the ${all} PGN files on ${platform.source.where} are on this device. Get the rest to open them all without a connection.` : `All ${all} PGN files from ${platform.source?.where} are on this device, and open without a connection.`;
+  $('#keepText').textContent = n ? `${all - n} of the ${all} PGN files on ${platform.source.where} are on this device. Get the rest to open them all without a connection. They are kept inside the app, under Your books.` : `All ${all} PGN files from ${platform.source?.where} are on this device, and open without a connection.`;
   $('#keepAll').hidden = !n; $('#keepAll').textContent = `Get ${n === all ? 'all' : 'the other'} ${n}`;
 }
 $('#keepAll').onclick = async () => {
@@ -449,6 +480,7 @@ $('#keepAll').onclick = async () => {
   renderLibrary();
 };
 $('#exportLib').onclick = async () => {
+  let saved;
   try {
     const kept = await longWork('Saving all your books', async (show, stopped) => {
       const got = notHere().length ? await keepAll((f, m) => show(f / 2, m), stopped) : null;
@@ -456,10 +488,11 @@ $('#exportLib').onclick = async () => {
       const to = await platform.saveStream(`chess-books-${new Date().toLocaleDateString('sv')}.zip`, 'application/zip');
       const sink = { write: b => { if (stopped()) throw new Error('Stopped'); return to.write(b); } };
       await exportLibrary(sink, (f, m) => show(got ? .5 + f / 2 : f, m), shelf);
-      await to.close();
+      saved = await to.close();
       return got;
     });
-    if (kept?.skipped.length) tellKept(kept);
+    if (saved) tellSaved(saved, kept?.skipped);
+    else if (kept?.skipped.length) tellKept(kept);
   } catch (err) { if (err?.message !== 'Stopped') failedDialog('Your books were not saved', err); }
   renderLibrary();
 };
@@ -468,7 +501,7 @@ async function openSaved(file) {
   try {
     const n = await longWork(`Opening ${file.name}`, async (show, stopped) => {
       const zip = await openZip(file);
-      if (isLibrary(zip)) { const r = await importLibrary(zip, show, shelf); shelf = checkShelf(r.shelf); saveShelf(); return r.books; }
+      if (isLibrary(zip)) { const r = await importLibrary(zip, show, shelf); shelf = checkShelf(r.shelf); saveShelf(); return r.books || r.repertoires; }
       const pgns = zip.names.filter(x => /\.pgn$/i.test(x) && !/(^|\/)(\.|__MACOSX)/.test(x));
       if (!pgns.length) throw new Error('There are no PGN files in it');
       let n = 0;
@@ -824,7 +857,7 @@ function goTo(g, n, { follow = true } = {}) {
   if (!(S.tab === 'train' && trainer.active)) setBoard(n.fen, { last: lastOf(n) });
   markText(follow);
   renderMoves();
-  renderStatus();
+  renderStatus(); reps.mark(n);
   analyse();
   savePos();
 }
@@ -853,8 +886,9 @@ function nav(dir) {
 }
 document.querySelector('.controls').addEventListener('click', e => { const b = e.target.closest('[data-nav]'); if (b) { if (b.dataset.nav === 'flip') { S.orient = S.orient === 'white' ? 'black' : 'white'; cg.set({ orientation: S.orient }); } else nav(b.dataset.nav); } });
 addEventListener('keydown', e => {
-  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || !$('#overlay').hidden || $('#study').hidden) return;
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || !$('#overlay').hidden || !$('#library').hidden) return;
   const k = { ArrowLeft: 'prev', ArrowRight: 'next', Home: 'start', End: 'end', ArrowDown: 'down', ArrowUp: 'up', f: 'flip' }[e.key];
+  if (k && !$('#rep').hidden) { e.preventDefault(); return reps.nav(k); }
   if (k) { e.preventDefault(); if (k === 'flip') { S.orient = S.orient === 'white' ? 'black' : 'white'; cg.set({ orientation: S.orient }); } else nav(k); }
 });
 
@@ -908,7 +942,7 @@ $('#engineBtn').onclick = () => {
   if (S.engineOn) { $('#engineOut').innerHTML = '<span class="muted">Starting Stockfish…</span>'; analyse(); } else engine?.stop();
 };
 function analyse() {
-  if (!S.engineOn || !S.node || (S.tab === 'train' && trainer.active)) return;
+  if (!S.engineOn || !S.node || $('#study').hidden || (S.tab === 'train' && trainer.active)) return;
   const fen = S.node.fen;
   const c = new Chess(fen);
   if (c.isGameOver()) { $('#engineOut').innerHTML = `<span class="muted">${c.isCheckmate() ? 'Checkmate' : 'Game over'}</span>`; setEval(c.isCheckmate() ? (c.turn() === 'w' ? -10000 : 10000) : 0, c.isCheckmate() ? '#' : '0'); return; }
@@ -939,7 +973,7 @@ $('#engineOut').addEventListener('click', e => {
 
 // ---------- tabs ----------
 function switchTab(t) {
-  S.tab = t;
+  S.tab = t; $('#repAdd').hidden = t === 'train';
   for (const b of document.querySelectorAll('.tabs [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === t));
   for (const p of ['book', 'moves', 'train']) $('#pane-' + p).hidden = p !== t;
   if (t === 'moves') renderMoves();
@@ -951,6 +985,7 @@ document.querySelector('.tabs').addEventListener('click', e => { const b = e.tar
 
 // ---------- settings ----------
 $('#settingsBtn').onclick = () => {
+  if (!$('#rep').hidden) return reps.menu();
   const r = S.rec; const sus = suspectFigurines(r.blocks);
   const opts = [['', 'leave as is'], ['K', 'King'], ['Q', 'Queen'], ['R', 'Rook'], ['B', 'Bishop'], ['N', 'Knight'], ['', 'Pawn (remove)']];
   openDialog(`<h2>Book settings</h2>

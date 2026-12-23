@@ -119,7 +119,7 @@ with its filters as a view; folders and views stay on the device and go along in
 folder to the server as a volume in `docker-compose.yml` (`- /volume1/Chess:/pgn:ro`) and recreate the container.
 New files show up by themselves; a file you opened stays on the device, so it also opens without the NAS.
 **Download all my books** copies every PGN of the NAS to the device, or saves all books as one .zip (PGN and PDF files,
-folders, views and training records) that this library and the Chess Books app can open.
+folders, views, repertoires and training records) that this library and the Chess Books app can open.
 
 The arrows above the text open a large reading view; a tapped move then shows a small board under the text.
 
@@ -127,6 +127,12 @@ Side lines written inside a PGN's comments are clickable too, and exported onlin
 headings and paragraphs back. **Let Claude tidy the text** goes further: Claude restores the layout of the comments
 (it needs a Claude reader; the moves and words are checked to be unchanged, and the answers are kept in
 `~/.bookscan/claude-cache/comments`).
+
+**Your repertoires** collect the openings you play. Go to a move in a book and tap **+ Repertoire** to add the line up to
+there, to its end, with its side lines, or the whole page, chapter or book. When two books give you different moves in the
+same position, your move stays and the new one waits under **To decide**. You can also play moves in on the board or add
+a PGN file, and save a repertoire as PGN. Of several repertoires for one colour one is the main one; another can take its
+place for a while.
 
 **Chess board** on the first screen opens the same view without a scanned book, for your own PGN files
 (up to 1000 games each), EPUBs and PDFs. Games, variations, comments, `!`/`?` marks and start positions are kept.

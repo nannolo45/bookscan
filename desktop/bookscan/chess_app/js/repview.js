@@ -1,0 +1,264 @@
+// The repertoires on screen: their list in the library, the board to walk through and extend one, and the dialog that
+// adds moves from a book. The data itself is in repertoire.js.
+import { Chessground } from '../lib/chessground.js';
+import { Chess } from '../lib/chess.js';
+import { START, posKey, tryMove, plyOfFen, NAG_TEXT, nextOf } from './parser.js';
+import { fmtEval } from './engine.js';
+import { store } from './store.js';
+import * as R from './repertoire.js';
+
+// c: what app.js lends: { $, esc, ls, toast, openDialog, closeDialog, getEngine, miniBoard, showView, openInBook, readGames, save, setBoardOf }
+export class RepView {
+  constructor(c) {
+    this.c = c; this.list = []; this.rep = null; this.path = []; this.tab = 'moves'; this.engineOn = false; this.back = 'library';
+    const { $ } = c;
+    this.cg = Chessground($('#repBoard'), {
+      coordinates: true, animation: { enabled: true, duration: 180 }, highlight: { lastMove: true, check: true },
+      movable: { free: false, showDests: true, events: { after: (o, d) => this.played(o, d) } }, premovable: { enabled: false }, drawable: { enabled: true }
+    });
+    new ResizeObserver(() => this.cg.redrawAll()).observe($('#repBoard'));
+    $('#repControls').addEventListener('click', e => { const b = e.target.closest('[data-nav]'); if (b) this.nav(b.dataset.nav); });
+    $('#repTabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) { this.tab = b.dataset.tab; this.render(); } });
+    $('#repEngine').onclick = () => { this.engineOn = !this.engineOn; this.render(); };
+    $('#repPane').addEventListener('click', e => this.paneClick(e));
+    $('#repPane').addEventListener('change', e => { if (e.target.id === 'repAuto') { c.ls.set('repAuto', e.target.checked); if (e.target.checked && this.extra) this.addExtra(); } });
+    $('#repList').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.id === 'repNew') return this.createDialog();
+      this.open(b.dataset.id, 'library');
+    });
+    $('#repAdd').onclick = () => this.addDialog();
+  }
+  async load() { this.list = (await store.reps().catch(() => [])).filter(R.checkRep); for (const r of R.tidyReps(this.list)) await store.saveRep(r); if (this.rep) this.rep = this.list.find(r => r.id === this.rep.id) || null; }
+  async save(...reps) { try { for (const r of reps) await store.saveRep(r); } catch (err) { this.c.toast('Your repertoire could not be saved: ' + (err?.message || err), 6000); } }
+  saveColor(rep) { return this.save(...this.list.filter(r => r.color === rep.color)); }
+
+  // ---------- in the library ----------
+  renderList() {
+    const { $, esc } = this.c, king = r => `<span class="repKing cg-wrap ${r.color}" aria-hidden="true"><piece class="king ${r.color}"></piece></span>`;
+    const l = [...this.list].sort((a, b) => (b.color === 'white') - (a.color === 'white') || b.home - a.home || a.name.localeCompare(b.name));
+    $('#repList').innerHTML = `<div class="shelfHead"><h2>Your repertoires</h2><button id="repNew" class="btn" type="button">New</button></div>` + (l.length ? `<div class="books">${l.map(r => {
+      const s = R.statsOf(r), role = r.active ? (r.home ? 'Main' : 'Main for now') : r.home ? 'Main, set aside for now' : 'Secondary';
+      return `<div class="book"><button type="button" class="bookOpen" data-id="${esc(r.id)}">${king(r)}<span class="bookText"><b>${esc(r.name)}</b><small>${role} · ${s.mine} of your moves</small>${s.open ? `<small class="warn">${s.open} to decide</small>` : ''}</span></button></div>`;
+    }).join('')}</div>` : '<p class="muted small">The openings you play, collected from your books. Open a book, go to a move and tap <b>+ Repertoire</b>.</p>');
+  }
+  freeName(color) { const base = color === 'white' ? 'White' : 'Black'; let n = 1, name = base; while (this.list.some(r => r.name === name)) name = `${base} ${++n}`; return name; }
+  async create(name, color) {
+    const r = R.newRep(name || this.freeName(color), color);
+    this.list.push(r); R.tidyReps(this.list); await this.save(r); return r;
+  }
+  createDialog() {
+    const { $, openDialog, closeDialog } = this.c;
+    openDialog(`<h2>New repertoire</h2><form id="repForm"><label class="check"><input type="radio" name="rc" value="white" checked> You play White</label><label class="check"><input type="radio" name="rc" value="black"> You play Black</label>
+      <input id="repName" type="text" maxlength="60" placeholder="Name (optional)" aria-label="Name"><div class="row"><button class="btn primary" type="submit">Create</button><button class="btn" data-close type="button">Cancel</button></div></form>`, { focus: false });
+    $('#repForm').onsubmit = async e => { e.preventDefault(); const r = await this.create($('#repName').value.trim(), document.querySelector('[name=rc]:checked').value); closeDialog(); this.open(r.id, 'library'); };
+  }
+
+  // ---------- one repertoire ----------
+  open(id, back = this.back, tab = 'moves') {
+    const r = this.list.find(x => x.id === id); if (!r) return;
+    this.rep = r; this.back = back; this.tab = tab; this.orient = r.color; this.extra = null;
+    this.root = r.roots[0]; this.path = [];
+    this.c.ls.set('lastRep', id);
+    this.c.showView('rep'); this.render();
+  }
+  leave() { this.c.showView(this.back); }
+  goBack() { if (this.extra) { this.extra = null; this.render(); return true; } this.leave(); return true; }
+  get fen() { return this.extra?.fen || this.path.at(-1)?.fen || this.root; }
+  get pos() { return this.rep.pos[posKey(this.fen)]; }
+  goPath(root, sans) {
+    this.root = root; this.path = []; this.extra = null; this.tab = 'moves';
+    for (const s of sans) { const m = tryMove(this.fen, s); if (!m) break; this.path.push(m); }
+    this.render();
+  }
+  // How to get to a position: the shortest way through the repertoire
+  pathOf(key) {
+    const seen = new Set(), todo = this.rep.roots.map(r => ({ root: r, fen: r, sans: [] }));
+    for (const x of todo) {
+      const k = posKey(x.fen); if (seen.has(k)) continue; seen.add(k);
+      if (k === key) return x;
+      for (const [san, m] of Object.entries(this.rep.pos[k]?.moves || {})) todo.push({ root: x.root, fen: m.fen, sans: [...x.sans, san] });
+    }
+    return null;
+  }
+  goKey(key) { const p = this.pathOf(key); if (p) this.goPath(p.root, p.sans); }
+  step(san) { const m = tryMove(this.fen, san); if (!m) return; this.path.push(m); this.extra = null; this.render(); }
+  nav(d) {
+    if (d === 'flip') this.orient = this.orient === 'white' ? 'black' : 'white';
+    else if (d === 'start') { this.path = []; this.extra = null; }
+    else if (d === 'prev') { if (this.extra) this.extra = null; else this.path.pop(); }
+    else if (d === 'next' && !this.extra && this.pos) return this.step(this.pos.play || Object.keys(this.pos.moves)[0]);
+    this.render();
+  }
+  played(from, to) {
+    let m; try { const x = new Chess(this.fen).move({ from, to, promotion: 'q' }); m = tryMove(this.fen, x.san); } catch { return this.render(); }
+    if (this.pos?.moves[m.san]) return this.step(m.san);
+    if (this.extra) { this.extra = null; return this.render(); }       // first decide about the move before it
+    this.extra = m;
+    if (this.c.ls.get('repAuto', false)) return this.addExtra();
+    this.render();
+  }
+  async addExtra() {
+    const before = this.path.at(-1)?.fen || this.root, m = this.extra; if (!m) return;
+    const { conflicts } = R.addMove(this.rep, before, m.san);
+    // played by hand where another move is played already: an alternative, not a question from a book
+    if (conflicts.length) { delete this.rep.pos[conflicts[0]].open; this.c.toast(`${m.san} added as an alternative`); }
+    this.path.push(m); this.extra = null; this.render(); await this.save(this.rep);
+  }
+
+  render() {
+    const { $, esc } = this.c, r = this.rep; if (!r) return;
+    const fen = this.fen, b = new Chess(fen), turn = b.turn() === 'w' ? 'white' : 'black', last = this.extra || this.path.at(-1);
+    const dests = new Map(); if (!this.extra) for (const m of b.moves({ verbose: true })) { if (!dests.has(m.from)) dests.set(m.from, []); dests.get(m.from).push(m.to); }
+    this.cg.set({ fen, turnColor: turn, orientation: this.orient, lastMove: last && [last.from, last.to], check: b.inCheck() ? turn : false, movable: { color: this.extra ? undefined : turn, dests } });
+    this.cg.setAutoShapes([]);
+    $('#bookTitle').textContent = r.name;
+    const text = R.lineText(this.root, this.path.map(m => m.san));
+    $('#repStatus').innerHTML = `${text ? `<b>${esc(text)}</b>` : 'Start position'} · ${turn === 'white' ? 'White' : 'Black'} to move`;
+    $('#repStatus').scrollLeft = 1e6;
+    const open = R.openKeys(r).length;
+    for (const t of document.querySelectorAll('#repTabs [data-tab]')) t.setAttribute('aria-selected', String(t.dataset.tab === this.tab));
+    $('#repTabs [data-tab=decide]').textContent = open ? `To decide (${open})` : 'To decide';
+    $('#repPane').innerHTML = this.tab === 'moves' ? this.movesHtml() : this.tab === 'lines' ? this.linesHtml() : this.decideHtml();
+    this.analyse(b);
+  }
+  label(san, fen = this.fen) { const p = plyOfFen(fen); return `${Math.floor(p / 2) + 1}${p % 2 ? '...' : '.'}${san}`; }
+  srcHtml(m, key, san) {
+    const { esc } = this.c;
+    return m.src.slice(0, 3).map((s, i) => `<button type="button" class="link" data-src="${i}" data-key="${esc(key)}" data-san="${esc(san)}">${esc(s.title)}${s.game ? ' › ' + esc(s.game) : ''}</button>`).join('') + (m.src.length > 3 ? `<span class="muted small">and ${m.src.length - 3} more</span>` : '');
+  }
+  movesHtml() {
+    const { esc, ls } = this.c, r = this.rep, auto = `<label class="check"><input id="repAuto" type="checkbox" ${ls.get('repAuto', false) ? 'checked' : ''}> Add the moves I play on the board</label>`;
+    if (this.extra) return `<p><b>${esc(this.label(this.extra.san, this.path.at(-1)?.fen || this.root))}</b> is not in this repertoire.</p><div class="row"><button class="btn primary" data-do="add" type="button">Add it</button><button class="btn" data-do="undo" type="button">Take it back</button></div>${auto}`;
+    const p = this.pos, mine = R.isMine(r, this.fen), key = posKey(this.fen);
+    if (!p) return `<p class="muted">${mine ? 'You have no answer here yet.' : 'The line ends here.'} Play a move on the board to go on, or add lines from a book.</p>${auto}`;
+    const sans = Object.keys(p.moves).sort((a, b) => (b === p.play) - (a === p.play));
+    return `<h3 class="repHead">${mine ? 'You play' : `${r.color === 'white' ? 'Black' : 'White'} can play`}</h3>${sans.map(san => {
+      const m = p.moves[san], own = mine && san === p.play, note = m.src.find(s => s.note)?.note || '';
+      return `<div class="repMove${own ? ' own' : ''}"><div class="repRow"><button type="button" class="repSan" data-go="${esc(san)}">${esc(this.label(san))}${m.nags.map(x => esc(NAG_TEXT[x] || '')).join('')}</button>
+        ${mine && !own ? `<span class="muted small">${p.open === san ? 'to decide' : 'alternative'}</span><button type="button" class="ghost small" data-play="${esc(san)}">Play this</button>` : ''}
+        <button type="button" class="bookMenu" data-del="${esc(san)}" aria-label="Remove ${esc(san)}">✕</button></div>
+        ${note ? `<p class="repNote">${esc(note)}</p>` : ''}<div class="repSrc">${this.srcHtml(m, key, san)}</div></div>`;
+    }).join('')}${auto}`;
+  }
+  linesHtml() {
+    const { esc } = this.c, l = this.lines = R.linesOf(this.rep), max = 300;
+    if (!l.length) return '<p class="muted">No lines yet.</p>';
+    return `<p class="muted small">${l.length} line${l.length === 1 ? '' : 's'}</p><div class="exList repLines">${l.slice(0, max).map((x, i) => `<button type="button" data-line="${i}"><span>${esc(R.lineText(x.root, x.sans))}${x.joins ? ' <span class="muted">(joins another line)</span>' : ''}</span></button>`).join('')}</div>${l.length > max ? `<p class="muted small">and ${l.length - max} more</p>` : ''}`;
+  }
+  decideHtml() {
+    const { esc, miniBoard } = this.c, keys = R.openKeys(this.rep);
+    if (!keys.length) return '<p class="muted">Nothing to decide. When two books give you different moves in the same position, you choose between them here.</p>';
+    return keys.slice(0, 50).map(k => {
+      const p = this.rep.pos[k], card = (san, what) => `<div class="repChoice"><small class="muted">${what}</small><button type="button" class="btn" data-choose="${esc(san)}" data-key="${esc(k)}">${esc(this.label(san, p.fen))}</button><div class="repSrc">${this.srcHtml(p.moves[san], k, san)}</div></div>`;
+      return `<div class="card repDecide">${miniBoard(p.fen, `data-key="${esc(k)}" role="button" tabindex="0" aria-label="Show on the board"`)}<div class="repChoices">${card(p.play, 'You play')}${card(p.open, 'New')}</div></div>`;
+    }).join('') + (keys.length > 50 ? `<p class="muted small">and ${keys.length - 50} more</p>` : '');
+  }
+  async paneClick(e) {
+    const b = e.target.closest('button,.mini'); if (!b) return;
+    const d = b.dataset, r = this.rep;
+    if (d.src !== undefined) return this.c.openInBook(r.pos[d.key].moves[d.san].src[+d.src], r.pos[d.key].fen, d.san);
+    if (d.go) return this.step(d.go);
+    if (d.line) { const l = this.lines[+d.line]; return this.goPath(l.root, l.sans); }
+    if (d.do === 'add') return this.addExtra();
+    if (d.do === 'undo') { this.extra = null; return this.render(); }
+    if (b.classList.contains('mini')) return this.goKey(d.key);
+    if (d.choose) R.choose(r, d.key, d.choose);
+    else if (d.play) R.choose(r, posKey(this.fen), d.play);
+    else if (d.del) {
+      if (!d.sure) { d.sure = 1; b.textContent = 'Remove?'; b.classList.add('sure'); return; }
+      R.removeMove(r, posKey(this.fen), d.del);
+    } else return;
+    this.render(); await this.save(r);
+  }
+  analyse(b) {
+    const { $, esc, getEngine } = this.c, out = $('#repOut');
+    $('#repEngine').setAttribute('aria-pressed', String(this.engineOn)); out.hidden = !this.engineOn;
+    if (!this.engineOn) { if (this.ran) getEngine().stop(); this.ran = false; return; }
+    this.ran = true;
+    if (b.isGameOver()) { out.innerHTML = '<span class="muted">Game over</span>'; return; }
+    const fen = this.fen; out.innerHTML = '<span class="muted">Stockfish is thinking…</span>';
+    getEngine().analyse(fen, { depth: 22, multipv: 3, onInfo: ({ depth, lines }) => {
+      if (this.fen !== fen || $('#rep').hidden) return;
+      out.innerHTML = lines.map(l => `<div class="pv"><span class="ev">${fmtEval(l)}</span><span>${esc(R.lineText(fen, l.pv.slice(0, 10)))}</span></div>`).join('') + `<div class="meta">Stockfish 18 · depth ${depth}</div>`;
+      const u = lines[0]?.uci?.[0]; if (u) this.cg.setAutoShapes([{ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: 'paleBlue' }]);
+    } }).catch(() => { out.innerHTML = '<span class="muted">Stockfish could not start here.</span>'; });
+  }
+
+  // ---------- its settings ----------
+  menu() {
+    const { $, esc, openDialog, closeDialog, toast } = this.c, r = this.rep, home = this.list.find(x => x.color === r.color && x.home), s = R.statsOf(r);
+    openDialog(`<h2>${esc(r.name)}</h2><p class="muted small">${r.color === 'white' ? 'White' : 'Black'} · ${s.mine} of your moves, ${R.linesOf(r).length} lines. ${r.active ? 'This is the one you train.' : `You train <b>${esc(this.list.find(x => x.color === r.color && x.active)?.name)}</b> now.`}</p>
+      <label>Name<input id="rName" type="text" maxlength="60" value="${esc(r.name)}"></label>
+      <div class="row">${r.active ? '' : '<button id="rActive" class="btn primary" type="button">Train this one for now</button>'}${r.active && !r.home ? `<button id="rBack" class="btn primary" type="button">Back to ${esc(home.name)}</button>` : ''}${r.home ? '' : '<button id="rHome" class="btn" type="button">Make it the main one</button>'}</div>
+      <div class="row"><label class="btn" for="rFile">Add a PGN file</label><input id="rFile" type="file" accept=".pgn,application/x-chess-pgn,application/vnd.chess-pgn" hidden><button id="rPgn" class="btn" type="button">Save as PGN</button></div>
+      <div class="row"><button id="rSave" class="btn" type="button">Close</button><button id="rDel" class="btn" type="button">Delete</button></div>`, { focus: false });
+    const name = () => { const n = $('#rName').value.trim(); if (n && n !== r.name) { r.name = n; r.updated = Date.now(); this.save(r); } };
+    const role = (f, x, msg) => async () => { name(); f(this.list, x); await this.saveColor(r); closeDialog(); this.render(); toast(msg); };
+    if ($('#rActive')) $('#rActive').onclick = role(R.setActive, r, `${r.name} takes the place of ${home.name} for now`);
+    if ($('#rBack')) $('#rBack').onclick = role(R.setActive, home, `${home.name} is the one you train again`);
+    if ($('#rHome')) $('#rHome').onclick = role(R.setHome, r, `${r.name} is now your main repertoire for ${r.color === 'white' ? 'White' : 'Black'}`);
+    $('#rSave').onclick = () => { name(); closeDialog(); this.render(); };
+    $('#rPgn').onclick = async () => {
+      name();
+      if (!Object.keys(r.pos).length) return toast('There are no moves in it yet');
+      try { await this.c.save(r.name.replace(/[^\p{L}\p{N}\- ]+/gu, '').trim().slice(0, 60) + '.pgn', R.repToPgn(r), 'application/x-chess-pgn'); } catch (err) { toast('Not saved: ' + (err?.message || err)); }
+    };
+    $('#rFile').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return; name();
+      try { const { title, games } = await this.c.readGames(f); this.addDialog({ title, games, rep: r }); } catch (err) { closeDialog(); toast(`${f.name}: ${err?.message || err}`, 6000); }
+    };
+    $('#rDel').onclick = async e => {
+      if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to delete all its moves'; return; }
+      this.list = this.list.filter(x => x !== r); await store.delRep(r.id); R.tidyReps(this.list); await this.saveColor(r);
+      this.rep = null; closeDialog(); this.c.showView('library'); toast(`${r.name} deleted`);
+    };
+  }
+
+  // ---------- adding from a book ----------
+  // Whether the move shown in the book is in a repertoire already
+  has(n) { return !!n?.parent && this.list.some(r => r.pos[posKey(n.parent.fen)]?.moves[n.san]); }
+  // from: { title, games, rep } for a PGN file; otherwise the move and the book on the study board
+  addDialog(from) {
+    const { $, esc, ls, openDialog, closeDialog, toast } = this.c, S = this.c.S, n = from ? null : S.node, g = from ? null : S.g;
+    if (!from && !n) return;
+    const book = from ? { title: from.title } : { id: S.rec.id, title: S.rec.title }, games = from?.games || S.P.games;
+    const chapter = !from && S.P.course ? games.filter(x => x.chapter === g.chapter) : [];
+    const what = [];
+    if (n?.parent) what.push(['to', nextOf(n) ? `Up to ${this.label(n.san, n.parent.fen)}` : `This line, up to ${this.label(n.san, n.parent.fen)}`]);
+    if (n && nextOf(n)) what.push(['line', 'The whole line, to its end']);
+    if (n?.kids.some(k => !k.note)) what.push(['tree', n.parent ? 'The whole line with every side line after this move' : 'Everything on this page']);
+    if (g?.id >= 0 && n.parent) what.push(['game', 'Everything on this page']);
+    if (chapter.length > 1) what.push(['chapter', `The whole chapter: ${g.chapter}`]);
+    if (from || games.length > 1) what.push(['book', from ? 'All its games' : 'The whole book']);
+    if (!what.length) return toast('There is no move to add here');
+    let scope = what.some(w => w[0] === 'line') ? 'line' : what[0][0];
+    let to = from?.rep?.id || (this.list.some(r => r.id === ls.get('lastRep', '')) ? ls.get('lastRep', '') : this.list.find(r => r.color === S.orient && r.active)?.id) || 'new-' + S.orient;
+    const target = () => this.list.find(r => r.id === to) || R.newRep('', to.slice(4));
+    const gameOf = new Map(); if (from || chapter.length || games.length > 1) for (const x of games) for (const k of x.nodes) gameOf.set(k, x.title);
+    const nodes = (r, s) => ['game', 'chapter', 'book'].includes(s) ? R.nodesOf(r, 'games', { games: s === 'game' ? [g] : s === 'chapter' ? chapter : games }) : R.nodesOf(r, s, { n });
+    const draw = () => {
+      const r = target();
+      openDialog(`<h2>Add to a repertoire</h2>
+        <select id="aTo" aria-label="Repertoire">${this.list.map(x => `<option value="${esc(x.id)}" ${x.id === to ? 'selected' : ''}>${esc(x.name)} (${x.color === 'white' ? 'White' : 'Black'})</option>`).join('')}<option value="new-white" ${to === 'new-white' ? 'selected' : ''}>New repertoire for White</option><option value="new-black" ${to === 'new-black' ? 'selected' : ''}>New repertoire for Black</option></select>
+        <div class="repWhat">${what.map(([s, t]) => { const { added, conflicts } = R.addNodes(r, nodes(r, s), {}, true); return `<label class="check"><input type="radio" name="aw" value="${s}" ${s === scope ? 'checked' : ''}><span><b>${esc(t)}</b><br><small class="muted">${added ? `${added} new move${added === 1 ? '' : 's'}` : 'All in it already'}${conflicts.length ? `, ${conflicts.length} where you play something else` : ''}</small></span></label>`; }).join('')}</div>
+        <div class="row"><button id="aOk" class="btn primary" type="button">Add</button><button class="btn" data-close type="button">Cancel</button></div>`, { focus: false });
+      $('#aTo').onchange = e => { to = e.target.value; scope = document.querySelector('[name=aw]:checked').value; draw(); };
+      $('#aOk').onclick = async () => {
+        scope = document.querySelector('[name=aw]:checked').value;
+        const rep = this.list.find(x => x.id === to) || await this.create('', to.slice(4));
+        const { added, conflicts } = R.addNodes(rep, nodes(rep, scope), { book: book.id, title: book.title, game: k => gameOf.get(k) || (g?.id >= 0 ? g.title : '') });
+        await this.save(rep); ls.set('lastRep', rep.id); closeDialog();
+        if (!$('#rep').hidden) this.render(); else this.mark(n);
+        if (!conflicts.length) return toast(added ? `${added} move${added === 1 ? '' : 's'} added to ${rep.name}` : `All of it was in ${rep.name} already`, 3500);
+        openDialog(`<h2>${added} move${added === 1 ? '' : 's'} added</h2><p>In ${conflicts.length === 1 ? 'one position' : `${conflicts.length} positions`} you already play something else. Your move stays until you choose.</p><div class="row"><button id="aDecide" class="btn primary" type="button">Choose now</button><button class="btn" data-close type="button">Later</button></div>`);
+        $('#aDecide').onclick = () => { closeDialog(); this.open(rep.id, $('#rep').hidden ? 'study' : this.back, 'decide'); };
+      };
+    };
+    draw();
+  }
+  mark(n) {
+    const b = this.c.$('#repAdd'), on = this.has(n);
+    b.textContent = on ? '✓ Repertoire' : '+ Repertoire'; b.classList.toggle('in', on);
+  }
+}
