@@ -542,6 +542,26 @@ def read_diagram():
     return jsonify(fen=fen, flipped=False, sideToMove=fen.split(" ")[1])
 
 
+@app.post("/api/tidy")
+def tidy():
+    """The board view's "Tidy the text with Claude": some comments of a PGN, laid out again."""
+    from .claude_reader import clean_comments, tidy_comments
+    s = settings()
+    if s["reader"] == "ocr":
+        return jsonify(error="Choose a Claude reader in Bookscan's settings first"), 400
+    try:
+        items = clean_comments(request.get_json(silent=True))
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    try:
+        # the same place as for reading pages: an API key can be on the server, a Claude plan is on this computer
+        if s["reader"] == "claude" and s["processing"] == "server" and s["server_url"]:
+            return jsonify(comments=Remote(s["server_url"], s["token"]).tidy(items, "claude"))
+        return jsonify(comments=tidy_comments(items, s["reader"], s["anthropic_key"] or None))
+    except Exception as e:
+        return jsonify(error=str(e)[:200]), 502
+
+
 # ------------------------------------------------------------------ window
 
 LAST_PING = [0.0]
@@ -615,7 +635,7 @@ def main() -> None:
     while True:
         time.sleep(5)
         busy = any(p.get("state") == "running" for p in PROGRESS.values())
-        if not busy and time.time() - LAST_PING[0] > 30:
+        if not busy and time.time() - LAST_PING[0] > 150:  # browsers slow a hidden tab's timers down to one a minute
             os._exit(0)
 
 

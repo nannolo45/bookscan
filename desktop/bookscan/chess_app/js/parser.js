@@ -157,10 +157,12 @@ export function newGame(book, fen, title, chapter, extra = {}) {
   book.games.push(g);
   return g;
 }
-export function mainline(g) { const a = [g.root]; let n = g.root; while (n.kids.length) { n = n.kids[0]; a.push(n); } return a; }
+// The next move of a line. Moves that only a comment talks about (note) never continue the game itself.
+export const nextOf = n => n.kids.find(k => !k.note) || (n.note ? n.kids[0] : undefined);
+export function mainline(g) { const a = [g.root]; let n = g.root; while ((n = nextOf(n))) a.push(n); return a; }
 export function pathTo(n) { const a = []; while (n) { a.unshift(n); n = n.parent; } return a; }
 
-function legalCount(node, moves) {
+export function legalCount(node, moves) {
   let c;
   try { c = new Chess(node.fen); } catch { return { k: 0 }; }
   const sans = [];
@@ -412,17 +414,17 @@ export function indexBook(book) {
 // ---------- Exercises ----------
 export function makeExercises(book) {
   const ex = [];
-  const line = (start, maxPly = 8) => { const a = []; let n = start; while (n && a.length < maxPly) { a.push(n); n = n.kids[0]; } return a; };
+  const line = (start, maxPly = 8) => { const a = []; let n = start; while (n && a.length < maxPly) { a.push(n); n = nextOf(n); } return a; };
   for (const g of book.games) {
-    if (g.fromDiagram != null && /exerc|puzzle|test|quiz|solution|übung|aufgabe|ejercicio|esercizi/i.test(g.chapter + ' ' + g.title) && g.root.kids.length) {
-      ex.push({ kind: 'Book exercise', g: g.id, from: g.root.id, line: line(g.root.kids[0]).map(n => n.id), title: g.title });
+    if (g.fromDiagram != null && /exerc|puzzle|test|quiz|solution|übung|aufgabe|ejercicio|esercizi/i.test(g.chapter + ' ' + g.title) && nextOf(g.root)) {
+      ex.push({ kind: 'Book exercise', g: g.id, from: g.root.id, line: line(nextOf(g.root)).map(n => n.id), title: g.title });
     }
     for (const n of g.nodes) {
-      if (!n.parent) continue;
+      if (!n.parent || n.note) continue;
       if (n.nags.includes(1) || n.nags.includes(3)) {
         ex.push({ kind: n.nags.includes(3) ? 'Brilliant move' : 'Strong move', g: g.id, from: n.parent.id, line: line(n).map(x => x.id), title: g.title });
-      } else if ((n.nags.includes(2) || n.nags.includes(4)) && n.kids.length) {
-        ex.push({ kind: 'Punish the mistake', g: g.id, from: n.id, line: line(n.kids[0]).map(x => x.id), title: g.title });
+      } else if ((n.nags.includes(2) || n.nags.includes(4)) && nextOf(n)) {
+        ex.push({ kind: 'Punish the mistake', g: g.id, from: n.id, line: line(nextOf(n)).map(x => x.id), title: g.title });
       }
     }
   }
@@ -445,11 +447,11 @@ function pgnLine(n, force, withComments) {
     f = false;
     if (withComments && cur.comment) { out += ` {${esc(cur.comment)}}`; f = true; }
     const parent = cur.parent;
-    const sibs = parent ? parent.kids.slice(1) : [];
-    if (parent && parent.kids[0] === cur) {
+    const kids = parent ? parent.kids.filter(k => !k.note) : [], sibs = kids.slice(1);  // the comments hold the note moves already
+    if (kids[0] === cur) {
       for (const v of sibs) { out += ` (${pgnLine(v, true, withComments)})`; f = true; }
     }
-    const next = cur.kids[0];
+    const next = nextOf(cur);
     if (!next) break;
     out += ' ';
     cur = next;
@@ -470,16 +472,9 @@ export function gameToPgn(g, meta = {}, withComments = true) {
   if (g.startFen !== START) tags.push(`[SetUp "1"]`, `[FEN "${g.startFen}"]`);
   if (!g.tags) tags.push(`[Chapter "${String(g.chapter).replace(/"/g, "'")}"]`);
   let body = '';
-  const r = g.root;
-  if (r.kids.length) {
-    body = pgnLine(r.kids[0], true, withComments);
-    // variations at the root
-    if (r.kids.length > 1) {
-      const first = r.kids[0];
-      const vs = r.kids.slice(1).map(v => `(${pgnLine(v, true, withComments)})`).join(' ');
-      body = body.replace(/^(\S+ \S+(?: \$\d+)*)/, `$1 ${vs}`);
-      void first;
-    }
+  const r = g.root, starts = r.kids.filter(k => !k.note);
+  if (starts.length) {
+    body = pgnLine(starts[0], true, withComments);
   }
   return tags.join('\n') + '\n\n' + wrap(`${withComments && r.comment ? `{${esc(r.comment)}} ` : ''}${body} ${g.result || '*'}`.trim()) + '\n';
 }

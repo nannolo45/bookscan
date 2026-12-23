@@ -4,6 +4,7 @@
 //   platform.save(filename, data, mime)  -> Promise<void>   offer a file to the user
 //   platform.canSave                     -> boolean          show "download" buttons?
 //   platform.readDiagram(blob)           -> Promise<{fen, flipped, sideToMove}>  or null if unavailable
+//   platform.tidy([{id, text, after, fen}]) -> Promise<[{id, text}]>  comments with their layout cleaned up, or null
 //   platform.onChange(fn)                                    called when the above become available
 //
 // On claude.ai the page runs in a sandboxed frame: downloads and Claude go through
@@ -33,6 +34,8 @@ export const platform = {
   canSave: !self.claude?.use,           // on claude.ai, only once the downloads capability answers
   save: cfg.save || anchorSave,
   readDiagram: cfg.readDiagram || null,
+  tidy: cfg.tidy || null,
+  inBookscan: !!cfg.inBookscan,
   diagramReaderName: cfg.diagramReaderName || 'Claude',
   onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 };

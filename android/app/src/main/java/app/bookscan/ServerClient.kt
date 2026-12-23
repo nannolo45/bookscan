@@ -47,6 +47,20 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
         (if (j.optBoolean("ok")) "✓ " else "✗ ") + j.optString("message")
     }
 
+    /** Claude on the server restores the layout of some PGN comments. Both sides are JSON, see /api/tidy. */
+    suspend fun tidy(json: String): String = withContext(Dispatchers.IO) {
+        val body = JSONObject(json).put("reader", reader).toString().toByteArray()
+        try {
+            request("POST", "/api/tidy", body, "application/json", timeout = 660_000).decodeToString()
+        } catch (e: IOException) {
+            if (e.message?.contains("answered 404") == true)
+                throw IOException("Your server is too old to tidy PGN files. Recreate its container to update it.")
+            if (e.message?.contains("answered 502") == true)
+                throw IOException("Claude on the server gave no answer. Check it in Settings › Reading the words.")
+            throw e
+        }
+    }
+
     suspend fun digitize(book: Book, onProgress: (Progress) -> Unit) = withContext(Dispatchers.IO) {
         val pages = book.pages()
         require(pages.isNotEmpty()) { "This book has no pages yet." }
@@ -141,8 +155,8 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
             setRequestProperty("Authorization", "Bearer $token")
         }
 
-    private fun request(method: String, path: String, body: ByteArray? = null, type: String? = null): ByteArray = anyAddress { base ->
-        val c = open(base, method, path)
+    private fun request(method: String, path: String, body: ByteArray? = null, type: String? = null, timeout: Int = 120_000): ByteArray = anyAddress { base ->
+        val c = open(base, method, path).apply { readTimeout = timeout }
         try {
             if (body != null) {
                 c.doOutput = true

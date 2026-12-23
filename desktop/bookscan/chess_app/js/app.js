@@ -1,6 +1,6 @@
 import { Chessground } from '../lib/chessground.js';
 import { Chess } from '../lib/chess.js';
-import { parseBook, makeExercises, mainline, pathTo, posKey, NAG_TEXT, bookToPgn, gameToPgn, LANGS, START } from './parser.js';
+import { parseBook, makeExercises, mainline, nextOf, pathTo, posKey, NAG_TEXT, bookToPgn, gameToPgn, LANGS, START } from './parser.js';
 import { readEpub, readPdf, suspectFigurines, fenInText } from './extract.js';
 import { Engine, fmtEval } from './engine.js';
 import { store } from './store.js';
@@ -10,6 +10,7 @@ import { platform } from './platform.js';
 import { exportLibrary, importLibrary } from './library.js';
 import { openLesson, moveProgress } from './lesson.js';
 import { readPgn, decodePgn, looksLikePgn, MAX_GAMES } from './pgn.js';
+import { batches, tidyBatches } from './tidy.js';
 
 {
 const $ = s => document.querySelector(s);
@@ -28,6 +29,7 @@ function getEngine() { if (!engine) engine = new Engine(); return engine; }
 const syncPlatform = () => {
   $('#dlPgn').hidden = !platform.canSave;
   for (const el of document.querySelectorAll('[data-needs-save]')) el.hidden = !platform.canSave;
+  $('#tidyRow').hidden = !platform.tidy; $('#tidyHint').hidden = !!platform.tidy || !platform.inBookscan;
   if (S.rec && platform.readDiagram) renderSection();
 };
 platform.onChange(syncPlatform);
@@ -129,6 +131,8 @@ async function importFile(file) {
     openDialog(`<h2>Could not open ${esc(file.name)}</h2><p>${esc(err.message || err)}</p><p class="muted">Scanned PDFs (pictures of pages, without a text layer) can't be read yet.</p><div class="row"><button class="btn" data-close type="button">Close</button></div>`);
   }
 }
+$('#tidyFirst').checked = ls.get('tidyFirst', false);
+$('#tidyFirst').onchange = () => ls.set('tidyFirst', $('#tidyFirst').checked);
 async function importPgn(text, name) {
   const prog = progressDialog(`Opening ${name}`); prog(.5, 'Reading the games…');
   await new Promise(r => setTimeout(r, 30));
@@ -136,12 +140,35 @@ async function importPgn(text, name) {
     const { blocks, book, total } = readPgn(text, name);
     if (!book.linked && !book.games.some(g => g.tags.FEN)) throw new Error('There are no chess moves in it');
     const rec = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), title: name, author: '', kind: 'pgn', pgn: text, blocks, settings: { lang: 'en', custom: {}, overrides: {} }, added: Date.now() };
-    await saveRec(rec, book); closeDialog(); await openBook(rec.id, rec, book);
+    await saveRec(rec, book); closeDialog();
+    if (platform.tidy && $('#tidyFirst').checked) await tidyBook(rec);
+    await openBook(rec.id, rec);
     if (total > MAX_GAMES) toast(`This file has ${total} games. The first ${MAX_GAMES} were opened.`, 7000);
   } catch (err) {
     console.error(err);
     openDialog(`<h2>Could not open ${esc(name)}</h2><p>${esc(err.message || err)}</p><div class="row"><button class="btn" data-close type="button">Close</button></div>`);
   }
+}
+// Claude rewrites the comments, a batch at a time. Each batch is saved as it comes, so stopping loses nothing.
+async function tidyBook(rec) {
+  const { comments } = readPgn(rec.pgn, rec.title, { collect: true });
+  const all = batches(comments), todo = batches(comments.filter(c => !(c.key in (rec.tidy || {}))));
+  if (!todo.length) { toast('Claude has already tidied the text of this file'); return; }
+  let stop = false, failed = null;
+  openDialog(`<h2>Claude is tidying the text</h2><div class="progress"><i id="pbar"></i></div><p id="pmsg" class="muted">Starting…</p>
+    <p class="muted small">Only the comments are sent, never the games. A whole course can take a while: keep this open. You can stop at any time and carry on later from the book's Settings.</p>
+    <div class="row"><button id="tStop" class="btn" type="button">Stop and open the book</button></div>`, { closable: false });
+  const stopped = new Promise(r => { $('#tStop').onclick = () => { stop = true; r(); }; });
+  const show = left => { const d = all.length - left; if (stop || !$('#pbar')) return; $('#pbar').style.width = Math.round(d / all.length * 100) + '%'; $('#pmsg').textContent = `${d} of ${all.length} parts done`; };
+  show(todo.length);
+  rec.tidy = rec.tidy || {};
+  const run = tidyBatches(todo, platform.tidy, {
+    stopped: () => stop,
+    onBatch: async (texts, left) => { Object.assign(rec.tidy, texts); await store.put(rec); show(left); }
+  }).catch(err => { failed = err; });
+  await Promise.race([run, stopped]);
+  closeDialog();
+  if (failed) toast('Claude could not tidy all of the text: ' + (failed.message || failed) + ' You can carry on from the book\'s Settings.', 9000);
 }
 function detectLang(blocks) {
   const sample = blocks.slice(0, 1500);
@@ -168,7 +195,7 @@ function applyCustom(blocks, custom) {
   });
 }
 function parse(rec) {
-  if (rec.kind === 'pgn') return readPgn(rec.pgn, rec.title).book;
+  if (rec.kind === 'pgn') { const r = readPgn(rec.pgn, rec.title, { tidy: rec.tidy }); rec.blocks = r.blocks; return r.book; }
   const blocks = applyCustom(rec.blocks, rec.settings.custom);
   return parseBook(blocks, { lang: rec.settings.lang, overrides: rec.settings.overrides, title: rec.title });
 }
@@ -242,7 +269,7 @@ async function openBook(id, rec, P) {
   $('#pageBtn').hidden = rec.kind !== 'pdf' && !rec.pages;
   showView('study');
   $('#secSel').innerHTML = S.sections.map((s, i) => `<option value="${i}">${esc(s.title)}</option>`).join('');
-  $('#gameSel').innerHTML = S.P.games.map(g => `<option value="${g.id}">${esc(g.title)}</option>`).join('');
+  fillGames();
   const st = S.P; $('#quality').textContent = `${st.games.length} games · ${st.linked} moves${st.unlinked ? ` · ${st.unlinked} unplaced` : ''}`;
   $('#quality').title = st.unlinked ? 'Unplaced moves are underlined with dots. They usually follow a diagram the app could not read: set its position to place them.' : '';
   const last = ls.get('pos:' + rec.id, null);
@@ -256,6 +283,15 @@ async function openBook(id, rec, P) {
   ls.set('lastBook', rec.id);
 }
 
+// the games of a course are listed under their chapters
+function fillGames() {
+  const option = g => `<option value="${g.id}">${esc(g.title)}</option>`;
+  if (!S.P.course) { $('#gameSel').innerHTML = S.P.games.map(option).join(''); return; }
+  const groups = [];
+  for (const g of S.P.games) { if (groups.at(-1)?.[0].chapter !== g.chapter) groups.push([]); groups.at(-1).push(g); }
+  $('#gameSel').innerHTML = groups.map(l => `<optgroup label="${esc(l[0].chapter)}">${l.map(option).join('')}</optgroup>`).join('');
+}
+
 function buildSections(blocks, perGame) {
   let cuts = [];
   blocks.forEach((b, i) => { if (b.t === 'h1' || b.t === 'h2') cuts.push(i); });
@@ -264,7 +300,8 @@ function buildSections(blocks, perGame) {
   const secs = [];
   for (let k = 0; k < cuts.length; k++) {
     const s = cuts[k], e = k + 1 < cuts.length ? cuts[k + 1] : blocks.length;
-    for (let a = s; a < e; a += 300) secs.push({ start: a, end: Math.min(e, a + 300) });
+    const size = perGame ? 1000 : 300;
+    for (let a = s; a < e; a += size) secs.push({ start: a, end: Math.min(e, a + size) });
   }
   // merge tiny sections into the next one
   const out = [];
@@ -312,9 +349,9 @@ function blockHtml(b, bi) {
   }
   h += esc(t.slice(at));
   const tag = /^h[1-3]$/.test(b.t) ? b.t : 'p';
-  return `<${tag} data-b="${bi}">${h}</${tag}>`;
+  return `<${tag} data-b="${bi}"${b.cls ? ` class="${b.cls}"` : ''}>${h}</${tag}>`;
 }
-function isMain(n) { while (n.parent) { if (n.parent.kids[0] !== n) return false; n = n.parent; } return true; }
+function isMain(n) { while (n.parent) { if (n.note || nextOf(n.parent) !== n) return false; n = n.parent; } return true; }
 function renderSection() {
   if (!S.rec) return;
   const s = S.sections[S.sec] || S.sections[0]; if (!s) { $('#text').innerHTML = ''; return; }
@@ -397,7 +434,7 @@ async function reparse() {
   await saveRec(S.rec);
   const before = S.P;
   S.P = parse(S.rec); moveProgress(before, S.P, S.progress); store.saveProgress(S.progress).catch(() => { }); S.ex = makeExercises(S.P);
-  $('#gameSel').innerHTML = S.P.games.map(g => `<option value="${g.id}">${esc(g.title)}</option>`).join('');
+  fillGames();
   $('#quality').textContent = `${S.P.games.length} games · ${S.P.linked} moves${S.P.unlinked ? ` · ${S.P.unlinked} unplaced` : ''}`;
   renderSection();
   const g = keep && S.P.games[keep.g];
@@ -449,9 +486,9 @@ function nav(dir) {
   if (S.tab === 'train' && trainer.active) return;
   const n = S.node; if (!n) return;
   if (dir === 'prev' && n.parent) goTo(S.g, n.parent);
-  else if (dir === 'next' && n.kids.length) goTo(S.g, n.kids[0]);
+  else if (dir === 'next' && nextOf(n)) goTo(S.g, nextOf(n));
   else if (dir === 'start') goTo(S.g, S.g.root);
-  else if (dir === 'end') { let x = n; while (x.kids.length) x = x.kids[0]; goTo(S.g, x); }
+  else if (dir === 'end') { let x = n; while (nextOf(x)) x = nextOf(x); goTo(S.g, x); }
   else if (dir === 'down' || dir === 'up') { const p = n.parent; if (!p) return; const i = p.kids.indexOf(n); const j = (i + (dir === 'down' ? 1 : -1) + p.kids.length) % p.kids.length; goTo(S.g, p.kids[j]); }
   else if (dir === 'flip') { S.orient = S.orient === 'white' ? 'black' : 'white'; cg.set({ orientation: S.orient }); }
 }
@@ -472,21 +509,20 @@ function renderMoves() {
     const lbl = p % 2 === 0 ? `<span class="n">${num}.</span>` : force ? `<span class="n">${num}...</span>` : '';
     return `${lbl}<span class="mv${n === cur ? ' on' : ''}${n.user ? ' user' : ''}" data-n="${n.id}">${esc(n.san)}${n.nags.map(x => esc(NAG_TEXT[x] || '')).join('')}</span> `;
   };
+  const others = (p, but, depth) => p.kids.filter(k => k !== but).map(v => `<span class="var">${line(v, depth + 1)}</span>`).join('');
   const line = (n, depth) => {
     let h = '', force = true;
     while (n) {
       h += mv(n, force); force = false;
       const p = n.parent;
-      if (p && p.kids[0] === n && p.kids.length > 1) {
-        for (const v of p.kids.slice(1)) h += `<span class="var">${line(v, depth + 1)}</span>`;
-        force = true;
-      }
-      n = n.kids[0];
+      if (p && nextOf(p) === n && p.kids.length > 1) { h += others(p, n, depth); force = true; }
+      if (!nextOf(n) && n.kids.length) h += others(n, null, depth);
+      n = nextOf(n);
     }
     return h;
   };
   const r = S.g.root;
-  const h = r.kids.length ? line(r.kids[0], 0) : '';
+  const h = nextOf(r) ? line(nextOf(r), 0) : others(r, null, 0);
   $('#moves').innerHTML = `<div class="main">${h || '<span class="muted">No moves yet: play one on the board.</span>'}</div>`;
   const on = $('#moves .on'); if (on) on.scrollIntoView({ block: 'nearest' });
   const c = cur?.comment;
@@ -564,7 +600,10 @@ $('#settingsBtn').onclick = () => {
   ${sus.length ? `<div><b>Symbols that look like pieces</b><p class="muted small">These characters appear right before squares (like "?f3"), so they are probably figurines from a special font. Tell the app which piece each one is.</p>
   <div class="figmap">${sus.map(([ch, n], i) => `<span class="ch">${esc(ch)}</span><span class="small muted">seen ${n} times</span><select data-ch="${i}">${opts.map(([v, l], j) => `<option value="${j}" ${(r.settings.custom[ch] === v && v !== '' && j < 6) || (j === 0 && r.settings.custom[ch] === undefined) || (j === 6 && r.settings.custom[ch] === '') ? 'selected' : ''}>${l}</option>`).join('')}</select>`).join('')}</div></div>` : '<p class="muted small">No unusual piece symbols found.</p>'}
   <p class="muted small">${r.kind === 'pdf' ? 'PDF' : r.kind === 'epub' ? 'EPUB' : r.kind === 'pgn' ? 'PGN' : r.kind === 'scan' ? 'Scanned' : 'Text'} · ${r.blocks.length} paragraphs · ${S.P.linked} moves placed, ${S.P.unlinked} not placed.</p>
+  ${r.kind === 'pgn' && platform.tidy ? `<div class="row"><button id="sTidy" class="btn" type="button">Tidy the text with Claude</button>${r.tidy ? '<button id="sPlain" class="btn" type="button">Back to the original text</button>' : ''}</div>` : ''}
   <div class="row"><button id="sSave" class="btn primary" type="button">Save and re-read</button><button class="btn" data-close type="button">Cancel</button></div>`);
+  if ($('#sTidy')) $('#sTidy').onclick = async () => { await tidyBook(r); await openBook(r.id, r); };
+  if ($('#sPlain')) $('#sPlain').onclick = async () => { delete r.tidy; closeDialog(); await saveRec(r); await openBook(r.id, r); };
   $('#sSave').onclick = async () => {
     r.title = $('#sTitle').value.trim() || r.title; r.settings.lang = $('#sLang').value;
     const custom = {};

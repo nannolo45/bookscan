@@ -63,6 +63,14 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
 
     private val notPaired = "Pair with your server first: Settings › My server › Scan pairing code."
 
+    /** For the board view: lets Claude tidy PGN comments, or null without a paired server and a Claude reader. */
+    fun pgnTidier(): (suspend (String) -> String)? {
+        val s = _settings.value
+        if (s.serverUrl.isBlank() || s.token.isBlank() || s.reader == "ocr") return null
+        val client = ServerClient(s.serverUrl, s.token, s.reader, s.awayUrl)
+        return { client.tidy(it) }
+    }
+
     suspend fun checkServerClaude(s: Settings): String = if (s.serverUrl.isBlank() || s.token.isBlank()) "✗ $notPaired" else try {
         ServerClient(s.serverUrl, s.token, s.reader, s.awayUrl).checkClaude()
     } catch (e: Exception) {
