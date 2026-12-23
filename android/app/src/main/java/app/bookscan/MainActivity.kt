@@ -150,10 +150,11 @@ fun App(vm: BookViewModel = viewModel()) {
             is Screen.Pages -> vm.book(s.bookId)?.let { PagesScreen(vm, it) }
             is Screen.Digitizing -> DigitizeScreen(vm)
             is Screen.Result -> vm.book(s.bookId)?.let { ResultScreen(vm, it) }
+            is Screen.Board -> vm.book(s.bookId)?.let { BoardScreen(it) { vm.go(Screen.Result(it.id)) } }
             Screen.Settings -> SettingsScreen(vm)
         }
     }
-    if (screen != Screen.Library && screen !is Screen.Digitizing) BackHandler { vm.go(Screen.Library) }
+    if (screen != Screen.Library && screen !is Screen.Digitizing && screen !is Screen.Board) BackHandler { vm.go(Screen.Library) }
     error?.let {
         AlertDialog(onDismissRequest = vm::dismissError, confirmButton = { TextButton(vm::dismissError) { Text("OK") } },
             title = { Text("Something went wrong") }, text = { Text(it) })
@@ -329,7 +330,10 @@ fun PagesScreen(vm: BookViewModel, initial: Book) {
             }
         }
         Column(Modifier.fillMaxWidth().background(CardBg).padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 16.dp)) {
-            LanguagePicker(book.language) { vm.rename(book, book.title, it) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LanguagePicker(book.language) { vm.rename(book, book.title, it) }
+                FilterChip(book.isChess, { vm.setChess(book, !book.isChess) }, { Text("Chess book") })
+            }
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(scan, Modifier.height(56.dp), shape = RoundedCornerShape(16.dp)) {
                     Icon(Icons.Default.Add, null, tint = Ink); Text("Add pages", color = Ink)
@@ -498,6 +502,8 @@ fun ResultScreen(vm: BookViewModel, book: Book) {
                 ExportButton("EPUB", "e-reader", Modifier.weight(1f)) { find(".epub")?.let { share(context, it) } }
                 ExportButton("HTML", "+ images", Modifier.weight(1f)) { find(".zip")?.let { share(context, it) } }
             }
+            if (book.lesson.exists()) Button({ vm.go(Screen.Board(book.id)) }, Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp),
+                shape = RoundedCornerShape(14.dp)) { Text("Study on a board", fontSize = 16.sp) }
             if (sheetPdf != null) TextButton({ share(context, sheetPdf) }, Modifier.fillMaxWidth()) {
                 Text("Share the reference sheet (PDF)")
             }

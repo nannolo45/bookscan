@@ -54,12 +54,16 @@ def main(argv=None) -> None:
     ap.add_argument("--page-width-mm", type=float, default=210.0,
                     help="real width of one page in mm, sets the PDF page size (default 210 = A4)")
     ap.add_argument("--pdf-only", action="store_true", help="only make the searchable PDF")
+    ap.add_argument("--reader", choices=["ocr", "claude", "claude-code"], default="ocr",
+                    help="who reads the pages: free OCR (default), Claude with an API key, or Claude Code")
+    ap.add_argument("--kind", choices=["general", "chess"], default="general",
+                    help="chess: read moves and diagrams as chess and make a lesson for the board view")
     a = ap.parse_args(argv)
 
     out = a.out or a.photos.with_name(a.photos.name + "_digital")
     job = Job(
         photos_dir=a.photos, out_dir=out, title=a.title or a.photos.name, languages=a.lang,
-        engine=a.engine,
+        engine=a.engine, reader=a.reader, kind=a.kind,
         prep=PrepOptions(crop=not a.no_crop, split=a.split, enhance=a.enhance,
                          page_width_mm=a.page_width_mm, rotate=a.rotate),
         outputs=("pdf",) if a.pdf_only else ("pdf", "md", "html", "epub"),

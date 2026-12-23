@@ -50,9 +50,11 @@ class Remote:
         return json.loads(self._req("GET", "/api/ping", timeout=10))
 
     def digitize(self, photos: list[Path], out_dir: Path, title: str, lang: str, log=print,
-                 reader: str = "ocr") -> dict[str, Path]:
+                 reader: str = "ocr", kind: str = "general") -> dict[str, Path]:
+        if kind != "general" and kind not in self.ping().get("kinds", []):
+            raise RemoteError("Your server is too old for chess books. Update it (recreate the container), then try again.")
         job = json.loads(self._req("POST", "/api/jobs",
-                                   json.dumps({"title": title, "lang": lang, "reader": reader}).encode(),
+                                   json.dumps({"title": title, "lang": lang, "reader": reader, "kind": kind}).encode(),
                                    "application/json"))["id"]
         for i, p in enumerate(photos, 1):
             log(f"0/4 Uploading page {i}/{len(photos)}")
@@ -87,6 +89,7 @@ class Remote:
             pass
         z = zipfile.ZipFile(io.BytesIO(self._req("GET", f"/api/jobs/{job}/files/zip", timeout=600)))
         digital = out_dir / "digital"
+        (digital / "lesson.json").unlink(missing_ok=True)  # an old one must not pass for this run's
         root = digital.resolve()
         for member in z.namelist():
             target = (digital / member).resolve()

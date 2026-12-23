@@ -1,0 +1,56 @@
+// Everything that depends on where the app is hosted lives here.
+// When porting, this is the one file to rewrite (or configure with window.CBL_CONFIG).
+//
+//   platform.save(filename, data, mime)  -> Promise<void>   offer a file to the user
+//   platform.canSave                     -> boolean          show "download" buttons?
+//   platform.readDiagram(blob)           -> Promise<{fen, flipped, sideToMove}>  or null if unavailable
+//   platform.onChange(fn)                                    called when the above become available
+//
+// On claude.ai the page runs in a sandboxed frame: downloads and Claude go through
+// claude.use('downloads') and claude.use('sample'). Anywhere else, files are saved with a
+// normal <a download> link, and diagram reading is off unless the host provides it:
+//
+//   <script>window.CBL_CONFIG = { readDiagram: async (blob) => ({ fen, flipped, sideToMove }) }</script>
+
+const cfg = self.CBL_CONFIG || {};
+const listeners = new Set();
+const changed = () => { for (const f of listeners) try { f(); } catch { } };
+
+const ALLOWED = /\.(gif|png|jpe?g|webp|txt|json|md|csv|html|svg|pdf|zip|epub)$/i;
+const DIAGRAM_PROMPT = 'This image is a chess diagram from a chess book. Read the position square by square. Reply with JSON only: {"fen": "<FEN piece placement field only, from White\'s side, rank 8 first>", "flipped": <true if the board is shown from Black\'s side>, "sideToMove": "w" | "b" | "unknown"}.';
+
+function anchorSave(filename, data, mime) {
+  const blob = data instanceof Blob ? data : new Blob([data], { type: mime || 'application/octet-stream' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return Promise.resolve();
+}
+
+export const platform = {
+  hosted: self.claude?.use ? 'claude.ai' : 'standalone',
+  canSave: !self.claude?.use,           // on claude.ai, only once the downloads capability answers
+  save: cfg.save || anchorSave,
+  readDiagram: cfg.readDiagram || null,
+  diagramReaderName: cfg.diagramReaderName || 'Claude',
+  onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+};
+
+if (self.claude?.use) {
+  self.claude.use('downloads').then(d => {
+    if (!d) return;
+    platform.canSave = true;
+    platform.save = async (filename, data) => {
+      // claude.ai only saves an allowlist of extensions (no .pgn): fall back to .txt
+      if (!ALLOWED.test(filename)) filename += '.txt';
+      await d.save({ filename, data });
+    };
+    changed();
+  }).catch(() => { });
+  if (!cfg.readDiagram) self.claude.use('sample').then(s => {
+    if (!s) return;
+    platform.readDiagram = blob => s.json(DIAGRAM_PROMPT, { images: [blob], modelTier: 'default' });
+    changed();
+  }).catch(() => { });
+}

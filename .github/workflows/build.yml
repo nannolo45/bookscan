@@ -44,6 +44,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y tesseract-ocr tesseract-ocr-eng tesseract-ocr-ita tesseract-ocr-osd file
       - run: pip install pyinstaller pillow-heif .
+      - name: Chess tests
+        run: python -m unittest discover -s tests && node --test tests/chess/*.test.mjs
       - name: Quick test of the pipeline
         run: bookscan examples -o /tmp/out -t Test && test -f "/tmp/out/Test.pdf" && test -f "/tmp/out/Test.epub"
       - run: python packaging/build.py

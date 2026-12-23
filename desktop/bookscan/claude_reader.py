@@ -29,6 +29,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import chess
+
 MODEL = "claude-opus-5-5"
 MAX_SIDE = 2000  # enough for small print; also fits the chat upload limits comfortably
 
@@ -64,6 +66,26 @@ Text rules:
 - Read everything on the page; do not summarise or skip.
 """
 
+CHESS_RULES = """
+This is a CHESS book. These rules come on top of the ones above:
+- Moves must be exact: every move number, dot, piece, square, capture, check, "!" and "?" as printed. "12.Nf3" and "12...Nf6" are different moves; keep "..." when it is printed.
+- Printed piece symbols (figurines ♔♕♖♗♘) become the English letters K Q R B N, with no space before the square ("♘f3" -> "Nf3"). If the book prints piece LETTERS, copy its own letters, whatever the language.
+- Write castling with capital letters O (O-O, O-O-O). Keep evaluation signs (+-, -+, ±, ∓, ⩲, ⩱, =, ∞, □).
+- Bold matters: the moves really played are usually bold and side variations are not. Put ** around exactly the printed bold moves, numbers included.
+- A move may only be corrected if a smudge or glare hides part of it. Never replace a printed move with one you think is better.
+- Lines that name a game (players, event, year, opening) are "subheading" items.
+- Every chess diagram is its own "figure" block (its caption is a separate "caption" item). The box holds the board and its frame. Add:
+    "board": 8 strings of 8 characters, the top row of the printed diagram first, left to right: KQRBNP for White's pieces (outlined/light), kqrbnp for Black's (filled/dark), "." for an empty square whether light or shaded.
+    "flipped": true if the board is printed from Black's side (coordinates, or White's pawns moving down).
+    "side": "w" or "b" if the page says whose move it is (a caption, a small square or triangle beside the board), otherwise "".
+  Go square by square and count the empty squares; do not set up the position from memory of a known game or opening.
+"""
+
+
+def page_prompt(kind: str = "general") -> str:
+    return PROMPT + CHESS_RULES if kind == "chess" else PROMPT
+
+
 PAGE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -87,6 +109,9 @@ PAGE_SCHEMA = {
                 "entries": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "integer"]}}},
                 "header": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
                 "rows": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+                "board": {"type": "array", "items": {"type": "string"}},
+                "flipped": {"type": "boolean"},
+                "side": {"type": "string"},
             },
             "required": ["type", "box"], "additionalProperties": False}},
     },
@@ -121,6 +146,8 @@ def clean_page(page: dict) -> dict:
                           for it in b.get("items", []) if isinstance(it, dict) and str(it.get("text", "")).strip()]
             if not b["items"]:
                 continue
+        elif b["type"] == "figure" and b.get("board"):
+            chess.clean_figure(b)
         blocks.append(b)
     # "flow" numbers -> linked chains (id / next) in reading order
     flows: dict[int, list[dict]] = {}
@@ -166,11 +193,11 @@ def _client(api_key: str | None):
     return anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
 
 
-def read_page_api(client, image: Path) -> dict:
+def read_page_api(client, image: Path, kind: str = "general") -> dict:
     content = [
         {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                      "data": base64.standard_b64encode(_jpeg(image)).decode("ascii")}},
-        {"type": "text", "text": PROMPT},
+        {"type": "text", "text": page_prompt(kind)},
     ]
     with client.beta.messages.stream(
         model=MODEL,
@@ -247,11 +274,11 @@ def _run_cc(args: list[str], cwd: str, timeout: int) -> dict:
     return data
 
 
-def read_page_cc(image: Path, model: str | None = None, timeout: int = 600) -> dict:
+def read_page_cc(image: Path, model: str | None = None, timeout: int = 600, kind: str = "general") -> dict:
     """One page through `claude -p`, signed in with your own Claude account."""
     with tempfile.TemporaryDirectory(prefix="bookscan-") as tmp:
         (Path(tmp) / "page.jpg").write_bytes(_jpeg(image))
-        args = ["-p", "Look at the image file page.jpg in the current folder (use the Read tool), then answer.\n\n" + PROMPT,
+        args = ["-p", "Look at the image file page.jpg in the current folder (use the Read tool), then answer.\n\n" + page_prompt(kind),
                 "--output-format", "json", "--json-schema", json.dumps(PAGE_SCHEMA),
                 "--allowedTools", "Read", "--permission-mode", "dontAsk", "--max-turns", "6"]
         if model:
@@ -285,7 +312,8 @@ def check_claude_code() -> str | None:
 # ------------------------------------------------------------------ the whole book
 
 def read_book(pages: list[Path], mode: str, api_key: str | None = None, log=print,
-              fallback=None, workers: int | None = None, cache_dir: Path | None = None) -> dict:
+              fallback=None, workers: int | None = None, cache_dir: Path | None = None,
+              kind: str = "general") -> dict:
     """Read every page; a page Claude can't read falls back to fallback(i) (the OCR spec).
 
     Each reading is saved in cache_dir as soon as it arrives (keyed by the page image), so an
@@ -293,12 +321,14 @@ def read_book(pages: list[Path], mode: str, api_key: str | None = None, log=prin
     client = _client(api_key) if mode == "claude" else None
     result: list[dict | None] = [None] * len(pages)
     done = [0]
-    keys = [hashlib.sha256(p.read_bytes()).hexdigest() for p in pages]
+    # a chess book is read with other instructions, so its readings are kept apart
+    suffix = "" if kind == "general" else f"-{kind}"
+    keys = [hashlib.sha256(p.read_bytes()).hexdigest() + suffix for p in pages]
     if cache_dir:
         cache_dir = Path(cache_dir)
         cache_dir.mkdir(parents=True, exist_ok=True)
         missing = [i for i in range(len(pages)) if not (cache_dir / f"{keys[i]}.json").exists()]
-        if missing and mode == "claude-code":
+        if missing and mode == "claude-code" and kind == "general":
             n = recover_from_transcripts([pages[i] for i in missing], [keys[i] for i in missing], cache_dir, log)
             if n:
                 log(f"  recovered {n} pages Claude had already read")
@@ -314,7 +344,8 @@ def read_book(pages: list[Path], mode: str, api_key: str | None = None, log=prin
             pg = None
         if pg is None:
             try:
-                pg = read_page_api(client, pages[i]) if mode == "claude" else read_page_cc(pages[i])
+                pg = (read_page_api(client, pages[i], kind) if mode == "claude"
+                      else read_page_cc(pages[i], kind=kind))
                 if cached:
                     tmp = cached.with_suffix(".part")
                     tmp.write_text(json.dumps(pg, ensure_ascii=False), encoding="utf-8")
@@ -432,7 +463,7 @@ Instructions for each page:
 """
 
 
-def export_for_chat(pages: list[Path], out_dir: Path, batch: int = CHAT_BATCH) -> list[Path]:
+def export_for_chat(pages: list[Path], out_dir: Path, batch: int = CHAT_BATCH, kind: str = "general") -> list[Path]:
     """Folders of page images (JPEG, at most 2000 px, ~0.5 MB each) plus the prompt to paste."""
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -445,7 +476,7 @@ def export_for_chat(pages: list[Path], out_dir: Path, batch: int = CHAT_BATCH) -
         d.mkdir()
         for i in range(first, last + 1):
             (d / f"page-{i:03d}.jpg").write_bytes(_jpeg(pages[i - 1]))
-        prompt = CHAT_PROMPT.format(n=last - first + 1, first=first, last=last, name=name) + PROMPT
+        prompt = CHAT_PROMPT.format(n=last - first + 1, first=first, last=last, name=name) + page_prompt(kind)
         (d / "PROMPT.txt").write_text(prompt, encoding="utf-8")
         folders.append(d)
     (out_dir / "HOW TO USE.txt").write_text(
@@ -527,28 +558,30 @@ def clean_svg(svg: str) -> str | None:
     return out
 
 
-def redraw_figure_api(client, image: Path) -> dict:
+def _ask_api(client, image: Path, prompt: str, schema: dict) -> dict:
+    """One question about one picture, answered as JSON (API key)."""
     content = [
         {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                      "data": base64.standard_b64encode(_jpeg(image, 1600)).decode("ascii")}},
-        {"type": "text", "text": FIGURE_PROMPT},
+        {"type": "text", "text": prompt},
     ]
     with client.beta.messages.stream(
         model=MODEL, max_tokens=32000, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
-        output_config={"effort": "medium", "format": {"type": "json_schema", "schema": FIGURE_SCHEMA}},
+        output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}},
         messages=[{"role": "user", "content": content}],
     ) as stream:
         response = stream.get_final_message()
     if response.stop_reason in ("refusal", "max_tokens"):
-        raise RuntimeError(f"no drawing ({response.stop_reason})")
+        raise RuntimeError(f"no answer ({response.stop_reason})")
     return json.loads(next(b.text for b in response.content if b.type == "text"))
 
 
-def redraw_figure_cc(image: Path, timeout: int = 900) -> dict:
+def _ask_cc(image: Path, prompt: str, schema: dict, timeout: int = 900) -> dict:
+    """The same through Claude Code (your Claude plan)."""
     with tempfile.TemporaryDirectory(prefix="bookscan-fig-") as tmp:
         (Path(tmp) / "picture.jpg").write_bytes(_jpeg(image, 1600))
         args = ["-p", "Look at the image file picture.jpg in the current folder (use the Read tool), then answer.\n\n"
-                + FIGURE_PROMPT, "--output-format", "json", "--json-schema", json.dumps(FIGURE_SCHEMA),
+                + prompt, "--output-format", "json", "--json-schema", json.dumps(schema),
                 "--allowedTools", "Read", "--permission-mode", "dontAsk", "--max-turns", "6"]
         data = _run_cc(args, tmp, timeout)
     out = data.get("structured_output")
@@ -575,7 +608,8 @@ def redraw_figures(spec: dict, base_dir: Path, mode: str, api_key: str | None = 
         try:
             ans = json.loads(cached.read_text(encoding="utf-8")) if cached.exists() else None
             if ans is None:
-                ans = redraw_figure_api(client, img) if mode == "claude" else redraw_figure_cc(img)
+                ans = (_ask_api(client, img, FIGURE_PROMPT, FIGURE_SCHEMA) if mode == "claude"
+                       else _ask_cc(img, FIGURE_PROMPT, FIGURE_SCHEMA))
                 cached.write_text(json.dumps(ans, ensure_ascii=False), encoding="utf-8")
             svg = clean_svg(ans.get("svg", "")) if ans.get("kind") == "diagram" else None
             if svg:
@@ -591,3 +625,38 @@ def redraw_figures(spec: dict, base_dir: Path, mode: str, api_key: str | None = 
     with ThreadPoolExecutor(workers or (4 if mode == "claude" else 2)) as pool:
         list(pool.map(one, figs))
     return drawn[0]
+
+
+# ------------------------------------------------------------------ 5. Chess diagrams: the second look
+
+BOARD_PROMPT = """This picture was cut out of a photographed chess book. It should be one chess diagram.
+
+If it is not a chess board, answer {"board": false}. Otherwise answer {"board": true, "rows": [...], "flipped": ..., "side": ...}:
+- "rows": 8 strings of 8 characters, the top row of the printed diagram first, each row left to right. KQRBNP are White's pieces (outlined / light), kqrbnp Black's (filled / dark), "." is an empty square, light or shaded.
+- "flipped": true if the diagram is printed from Black's side (the coordinates say so, or White's pieces start at the top).
+- "side": "w" or "b" if a mark beside the board or a caption says whose move it is, otherwise "".
+
+Read it square by square, one row at a time, and check that every row has exactly 8 characters. Report what is printed, even if the position looks odd; do not complete it from memory of a known game or opening. Shaded empty squares are not pieces. Look twice at bishops against pawns and at queens against kings."""
+
+BOARD_SCHEMA = {
+    "type": "object",
+    "properties": {"board": {"type": "boolean"}, "rows": {"type": "array", "items": {"type": "string"}},
+                   "flipped": {"type": "boolean"}, "side": {"type": "string"}},
+    "required": ["board"], "additionalProperties": False,
+}
+
+
+def board_reader(mode: str, api_key: str | None = None):
+    """A function that reads the diagram in one image file, for chess.read_boards()."""
+    client = _client(api_key) if mode == "claude" else None
+    return lambda image: (_ask_api(client, image, BOARD_PROMPT, BOARD_SCHEMA) if client
+                          else _ask_cc(image, BOARD_PROMPT, BOARD_SCHEMA, 300))
+
+
+def read_position(image: Path, mode: str, api_key: str | None = None) -> str:
+    """The FEN of one diagram picture (the board view's "Read with Claude" button)."""
+    ans = board_reader(mode, api_key)(image)
+    placement = chess.rows_to_placement(ans.get("rows"), bool(ans.get("flipped"))) if ans.get("board") else None
+    if why := chess.problem(placement):
+        raise ValueError(why)
+    return chess.full_fen(placement, ans.get("side"))

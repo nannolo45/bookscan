@@ -1,0 +1,639 @@
+import { Chessground } from '../lib/chessground.js';
+import { Chess } from '../lib/chess.js';
+import { parseBook, makeExercises, mainline, pathTo, posKey, NAG_TEXT, bookToPgn, gameToPgn, LANGS, START } from './parser.js';
+import { readEpub, readPdf, suspectFigurines, fenInText } from './extract.js';
+import { Engine, fmtEval } from './engine.js';
+import { store } from './store.js';
+import { SAMPLE, SAMPLE_TITLE, textToBlocks } from './sample.js';
+import { Trainer } from './trainer.js';
+import { platform } from './platform.js';
+import { exportLibrary, importLibrary } from './library.js';
+import { openLesson, moveProgress } from './lesson.js';
+
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ls = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } } };
+if (self.pdfjsLib) self.pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
+
+const S = { rec: null, P: null, ex: [], g: null, node: null, orient: 'white', tab: 'book', sec: 0, sections: [], urls: [], engineOn: false, uid: 0, pdf: null };
+let engine = null;
+const trainer = new Trainer({ get S() { return S; }, setBoard, toast, esc, goTo: (g, n) => { switchTab('book'); goTo(g, n, { follow: true }); }, getEngine, saveProgress: () => store.saveProgress(S.progress) });
+
+function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), ms); }
+function getEngine() { if (!engine) engine = new Engine(); return engine; }
+
+// ---------- capabilities (downloads, asking Claude) ----------
+const syncPlatform = () => {
+  $('#dlPgn').hidden = !platform.canSave;
+  for (const el of document.querySelectorAll('[data-needs-save]')) el.hidden = !platform.canSave;
+  if (S.rec && platform.readDiagram) renderSection();
+};
+platform.onChange(syncPlatform);
+queueMicrotask(syncPlatform);
+
+// ---------- board ----------
+const cg = Chessground($('#board'), {
+  coordinates: true, animation: { enabled: true, duration: 180 },
+  highlight: { lastMove: true, check: true },
+  movable: { free: false, showDests: true, events: { after: onBoardMove } },
+  premovable: { enabled: false }, drawable: { enabled: true }
+});
+new ResizeObserver(() => cg.redrawAll()).observe($('#board'));
+document.addEventListener('cb-shapes', e => cg.setAutoShapes(e.detail));
+function dests(c) { const m = new Map(); for (const mv of c.moves({ verbose: true })) { if (!m.has(mv.from)) m.set(mv.from, []); m.get(mv.from).push(mv.to); } return m; }
+function setBoard(fen, { last, shapes = [], movable = 'turn', orient } = {}) {
+  let c; try { c = new Chess(fen); } catch { return; }
+  const turn = c.turn() === 'w' ? 'white' : 'black';
+  if (orient) S.orient = orient;
+  const color = movable === 'turn' ? turn : movable;
+  cg.set({ fen, turnColor: turn, lastMove: last, check: c.inCheck() ? turn : false, orientation: S.orient, movable: { color: color || undefined, dests: color ? dests(c) : new Map() } });
+  cg.setAutoShapes(shapes);
+}
+function lastOf(n) {
+  if (!n || !n.parent) return undefined;
+  if (!n.ft) { try { const c = new Chess(n.parent.fen); const m = c.move(n.san); n.ft = [m.from, m.to]; } catch { n.ft = []; } }
+  return n.ft.length ? n.ft : undefined;
+}
+function onBoardMove(orig, dest) {
+  if (S.tab === 'train' && trainer.active) { trainer.onMove(orig, dest); return; }
+  if (!S.node) return;
+  const c = new Chess(S.node.fen);
+  let m; try { m = c.move({ from: orig, to: dest, promotion: 'q' }); } catch { setBoard(S.node.fen, { last: lastOf(S.node) }); return; }
+  let child = S.node.kids.find(k => k.san === m.san);
+  if (!child) {
+    child = { id: 'u' + (++S.uid), parent: S.node, san: m.san, fen: c.fen(), ply: S.node.ply + 1, nags: [], comment: '', kids: [], user: true, refs: [], ft: [m.from, m.to] };
+    S.node.kids.push(child); S.g.byId.set(child.id, child);
+  }
+  goTo(S.g, child, { follow: true });
+}
+
+// ---------- hero board on the library page ----------
+const hero = Chessground($('#heroBoard'), { viewOnly: true, coordinates: false, fen: 'r1b1kb1r/p2nqppp/2p2n2/1B2p1B1/4P3/1Q6/PPP2PPP/2KR3R b kq - 1 11' });
+new ResizeObserver(() => hero.redrawAll()).observe($('#heroBoard'));
+
+// ---------- library ----------
+async function renderLibrary() {
+  const list = (await store.list().catch(() => [])) || [];
+  list.sort((a, b) => (b.opened || b.added) - (a.opened || a.added));
+  const el = $('#books');
+  if (!list.length) { el.innerHTML = '<div class="empty">No books yet. Open an EPUB or PDF above, or try the sample lesson.</div>'; return; }
+  el.innerHTML = list.map(b => `<div class="book" data-id="${esc(b.id)}">
+    <h3>${esc(b.title)}</h3>
+    <div class="muted small">${esc(b.author || '')} ${b.kind ? '· ' + esc(b.kind.toUpperCase()) : ''}</div>
+    <div class="stats"><span><b>${b.stats?.games ?? '–'}</b> games</span><span><b>${b.stats?.moves ?? '–'}</b> moves</span><span><b>${b.stats?.ex ?? '–'}</b> exercises</span>${b.stats?.unlinked ? `<span>${b.stats.unlinked} unplaced</span>` : ''}</div>
+    <div class="row"><button class="btn primary" data-open="${esc(b.id)}" type="button">Open</button><button class="btn" data-del="${esc(b.id)}" type="button">Remove</button></div>
+  </div>`).join('');
+}
+$('#books').addEventListener('click', async e => {
+  const o = e.target.closest('[data-open]'); if (o) { openBook(o.dataset.open); return; }
+  const d = e.target.closest('[data-del]');
+  if (d) {
+    if (d.dataset.confirm) { await store.del(d.dataset.del); toast('Removed from this browser'); renderLibrary(); }
+    else { d.dataset.confirm = '1'; d.textContent = 'Tap again to remove'; setTimeout(() => { if (d.isConnected) { delete d.dataset.confirm; d.textContent = 'Remove'; } }, 3000); }
+  }
+});
+
+function showView(v) {
+  $('#library').hidden = v !== 'library'; $('#study').hidden = v !== 'study';
+  $('#settingsBtn').hidden = v !== 'study';
+  if (v === 'library') { $('#bookTitle').textContent = ''; if (engine) engine.stop(); renderLibrary(); }
+  ls.set('view', v);
+}
+$('#homeBtn').onclick = () => showView('library');
+
+// ---------- import ----------
+function progressDialog(title) {
+  openDialog(`<h2>${esc(title)}</h2><div class="progress"><i id="pbar"></i></div><p id="pmsg" class="muted">Starting…</p>`, { closable: false });
+  return (f, msg) => { const b = $('#pbar'); if (b) b.style.width = Math.round(f * 100) + '%'; const m = $('#pmsg'); if (m) m.textContent = msg; };
+}
+async function importFile(file) {
+  const kind = /\.pdf$/i.test(file.name) || file.type === 'application/pdf' ? 'pdf' : /\.epub$/i.test(file.name) || file.type === 'application/epub+zip' ? 'epub' : null;
+  if (!kind) { toast(`${file.name}: only EPUB and PDF files can be opened`); return; }
+  const prog = progressDialog(`Opening ${file.name}`);
+  try {
+    const res = kind === 'epub' ? await readEpub(file, { onProgress: prog }) : await readPdf(file, { onProgress: prog });
+    prog(1, 'Finding the moves…');
+    await new Promise(r => setTimeout(r, 30));
+    const lang = detectLang(res.blocks);
+    const rec = { id: 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), title: res.title, author: res.author, kind, blocks: res.blocks, pdfData: res.pdfData, settings: { lang, custom: {}, overrides: {} }, added: Date.now() };
+    await saveRec(rec);
+    closeDialog();
+    await openBook(rec.id, rec);
+    const sus = suspectFigurines(res.blocks);
+    if (sus.length) { toast('Some piece symbols in this book use a special font. Map them in Book settings.', 6000); }
+  } catch (err) {
+    console.error(err);
+    openDialog(`<h2>Could not open ${esc(file.name)}</h2><p>${esc(err.message || err)}</p><p class="muted">Scanned PDFs (pictures of pages, without a text layer) can't be read yet.</p><div class="row"><button class="btn" data-close type="button">Close</button></div>`);
+  }
+}
+function detectLang(blocks) {
+  const sample = blocks.slice(0, 1500);
+  let best = 'en', bestN = -1;
+  for (const k of Object.keys(LANGS)) {
+    let n = 0; try { n = parseBook(sample, { lang: k }).linked; } catch { }
+    if (n > bestN * 1.15) { best = k; bestN = n; }
+  }
+  return best;
+}
+async function saveRec(rec) {
+  const P = parse(rec);
+  rec.stats = { games: P.games.length, moves: P.linked, ex: makeExercises(P).length, unlinked: P.unlinked };
+  await store.put(rec);
+}
+function applyCustom(blocks, custom) {
+  const keys = Object.keys(custom || {}).filter(k => custom[k] !== undefined && custom[k] !== '?');
+  if (!keys.length) return blocks;
+  return blocks.map(b => {
+    if (!b.text || !keys.some(k => b.text.includes(k))) return b;
+    let text = ''; const map = [];
+    for (let i = 0; i < b.text.length; i++) { map[i] = text.length; const ch = b.text[i]; text += keys.includes(ch) ? custom[ch] : ch; }
+    map[b.text.length] = text.length;
+    return { ...b, text, bold: (b.bold || []).map(([s, e]) => [map[s], map[e]]) };
+  });
+}
+function parse(rec) {
+  const blocks = applyCustom(rec.blocks, rec.settings.custom);
+  return parseBook(blocks, { lang: rec.settings.lang, overrides: rec.settings.overrides, title: rec.title });
+}
+
+$('#fileIn').addEventListener('change', async e => { for (const f of e.target.files) await importFile(f); e.target.value = ''; });
+let dragN = 0;
+addEventListener('dragenter', e => { if (e.dataTransfer?.types?.includes('Files')) { dragN++; document.body.classList.add('drag'); } });
+addEventListener('dragleave', () => { if (--dragN <= 0) { dragN = 0; document.body.classList.remove('drag'); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', async e => { e.preventDefault(); dragN = 0; document.body.classList.remove('drag'); for (const f of e.dataTransfer.files) await importFile(f); });
+
+$('#exportLib').onclick = async () => {
+  const prog = progressDialog('Exporting your library');
+  try {
+    const blob = await exportLibrary(prog);
+    closeDialog();
+    await platform.save(`chess-book-lessons-${new Date().toLocaleDateString('sv')}.zip`, blob, 'application/zip');
+  } catch (err) { closeDialog(); toast('Export not saved' + (err?.message ? ': ' + err.message : '')); }
+};
+$('#importLib').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const prog = progressDialog('Importing a library');
+  try { const n = await importLibrary(f, prog); closeDialog(); toast(`${n} book${n === 1 ? '' : 's'} imported`); renderLibrary(); }
+  catch (err) { closeDialog(); toast('Import failed: ' + (err?.message || err), 5000); }
+});
+$('#sampleBtn').onclick = () => openSample();
+async function openSample() {
+  const list = await store.list().catch(() => []);
+  const ex = list?.find(b => b.sample);
+  if (ex) return openBook(ex.id);
+  const rec = { id: 'sample', sample: true, title: SAMPLE_TITLE, author: 'Written for this app', kind: 'text', blocks: textToBlocks(SAMPLE), settings: { lang: 'en', custom: {}, overrides: {} }, added: Date.now() };
+  try { await saveRec(rec); } catch { }
+  openBook(rec.id, rec);
+}
+$('#pasteBtn').onclick = () => {
+  openDialog(`<h2>Paste text from a book</h2>
+  <p class="muted small">Blank lines separate paragraphs. Lines starting with # or ## become chapter headings, **double stars** mark main-line moves, and a line "FEN: …" adds a diagram.</p>
+  <input id="pTitle" type="text" placeholder="Title" aria-label="Title">
+  <textarea id="pText" aria-label="Text" placeholder="1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O …"></textarea>
+  <div class="row"><button id="pGo" class="btn primary" type="button">Make lesson</button><button class="btn" data-close type="button">Cancel</button></div>`);
+  $('#pGo').onclick = async () => {
+    const text = $('#pText').value; if (!text.trim()) return;
+    const blocks = textToBlocks(text);
+    const rec = { id: 'b' + Date.now().toString(36), title: $('#pTitle').value.trim() || 'Pasted text', author: '', kind: 'text', blocks, settings: { lang: detectLang(blocks), custom: {}, overrides: {} }, added: Date.now() };
+    await saveRec(rec); closeDialog(); openBook(rec.id, rec);
+  };
+};
+
+// ---------- dialogs ----------
+function openDialog(html, { closable = true } = {}) {
+  $('#dialog').innerHTML = html; $('#overlay').hidden = false; $('#overlay').dataset.closable = closable ? '1' : '';
+  const f = $('#dialog').querySelector('input,textarea,button'); f?.focus();
+}
+function closeDialog() { $('#overlay').hidden = true; $('#dialog').innerHTML = ''; }
+$('#overlay').addEventListener('click', e => { if (e.target.closest('[data-close]') || (e.target.id === 'overlay' && $('#overlay').dataset.closable)) closeDialog(); });
+
+// ---------- open a book ----------
+async function openBook(id, rec) {
+  rec = rec || await store.get(id);
+  if (!rec) { toast('That book is no longer in this browser'); return; }
+  for (const u of S.urls) URL.revokeObjectURL(u); S.urls = [];
+  S.rec = rec; S.pdf = null;
+  S.P = parse(rec);
+  S.ex = makeExercises(S.P);
+  S.progress = await store.progress(rec.id).catch(() => ({ id: rec.id, ex: {}, drill: {}, guess: {} }));
+  S.sections = buildSections(rec.blocks);
+  rec.opened = Date.now();
+  store.putMeta((({ blocks, pdfData, ...m }) => ({ ...m, blockCount: blocks.length }))(rec)).catch(() => { });
+  $('#bookTitle').textContent = rec.title;
+  $('#pageBtn').hidden = rec.kind !== 'pdf' && !rec.pages;
+  showView('study');
+  $('#secSel').innerHTML = S.sections.map((s, i) => `<option value="${i}">${esc(s.title)}</option>`).join('');
+  $('#gameSel').innerHTML = S.P.games.map(g => `<option value="${g.id}">${esc(g.title)}</option>`).join('');
+  const st = S.P; $('#quality').textContent = `${st.games.length} games · ${st.linked} moves${st.unlinked ? ` · ${st.unlinked} unplaced` : ''}`;
+  $('#quality').title = st.unlinked ? 'Unplaced moves are underlined with dots. They usually follow a diagram the app could not read: set its position to place them.' : '';
+  const last = ls.get('pos:' + rec.id, null);
+  S.sec = last?.sec ?? 0;
+  renderSection();
+  const g = (last && S.P.games[last.g]) || S.P.games[0];
+  if (g) { const n = (last && g.byId.get(last.n)) || g.root; goTo(g, n, { follow: false }); }
+  else { S.g = null; S.node = null; setBoard(START, { movable: false }); }
+  trainer.reset();
+  if (S.tab === 'train') trainer.render();
+  ls.set('lastBook', rec.id);
+}
+
+function buildSections(blocks) {
+  let cuts = [];
+  blocks.forEach((b, i) => { if (b.t === 'h1' || b.t === 'h2') cuts.push(i); });
+  if (cuts.length > 80) cuts = cuts.filter(i => blocks[i].t === 'h1');
+  if (!cuts.length || cuts[0] !== 0) cuts.unshift(0);
+  const secs = [];
+  for (let k = 0; k < cuts.length; k++) {
+    const s = cuts[k], e = k + 1 < cuts.length ? cuts[k + 1] : blocks.length;
+    for (let a = s; a < e; a += 300) secs.push({ start: a, end: Math.min(e, a + 300) });
+  }
+  // merge tiny sections into the next one
+  const out = [];
+  for (const s of secs) { const l = out[out.length - 1]; if (l && l.end - l.start < 2) l.end = s.end; else out.push({ ...s }); }
+  for (const s of out) {
+    const h = blocks.slice(s.start, s.end).find(b => /^h[1-3]$/.test(b.t));
+    const pg = blocks[s.start]?.page;
+    s.title = (h ? h.text : (blocks[s.start]?.text || 'Section')).slice(0, 80) + (pg ? ` (p. ${pg})` : '');
+  }
+  return out;
+}
+
+// ---------- book text ----------
+function miniBoard(fen, extra = '') {
+  const board = fen.split(' ')[0]; const rows = board.split('/');
+  const names = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+  let pcs = '';
+  rows.forEach((r, y) => { let x = 0; for (const ch of r) { if (/\d/.test(ch)) x += +ch; else { pcs += `<piece class="${names[ch.toLowerCase()]} ${ch === ch.toUpperCase() ? 'white' : 'black'}" style="left:${x * 12.5}%;top:${y * 12.5}%"></piece>`; x++; } } });
+  return `<div class="mini cg-wrap" ${extra}><cg-board></cg-board>${pcs}</div>`;
+}
+function blockHtml(b, bi) {
+  const links = S.P.links[bi] || [];
+  const fen = S.rec.settings.overrides[bi] || b.fen;
+  if (b.t === 'img' || b.t === 'diagram') {
+    const anchor = links.find(l => l.diagram);
+    let img = '';
+    if (b.img || (b.src && S.rec.base)) { let u = b.src && S.rec.base + b.src; if (b.img) { u = URL.createObjectURL(b.img); S.urls.push(u); } img = `<img src="${u}" alt="${esc(b.text || 'Diagram')}" loading="lazy">`; }
+    // a scanned diagram that the moves don't confirm and that was hard to read is shown next to its photo
+    const doubt = b.check && !anchor && !S.rec.settings.overrides[bi];
+    const note = anchor?.corrected ? 'Read with a wrong square; corrected from the moves.' : doubt ? `Compare with the photo: ${b.check}.` : '';
+    const mini = fen ? miniBoard(anchor?.corrected ? S.P.games[anchor.g].byId.get(anchor.n).fen : fen, `data-fen="${esc(fen)}" ${anchor ? `data-g="${anchor.g}" data-n="${anchor.n}"` : ''} role="button" tabindex="0" aria-label="Diagram: show on board"`) : '';
+    const tools = `<div class="row">${fen ? '' : `<button class="ghost small" data-setfen="${bi}" type="button">Set position</button>`}${(!fen && img && platform.readDiagram) ? `<button class="ghost small" data-claude="${bi}" type="button">Read with ${esc(platform.diagramReaderName)}</button>` : ''}${fen && (b.src || S.rec.settings.overrides[bi]) ? `<button class="ghost small" data-setfen="${bi}" type="button">Change position</button>` : ''}</div>`;
+    return `<figure data-b="${bi}" class="${doubt ? 'doubt' : ''}">${mini && doubt ? mini + img : mini || img}${note ? `<p class="small muted">${esc(note)}</p>` : ''}${tools}</figure>`;
+  }
+  const t = b.text; let h = '', at = 0;
+  const sorted = links.filter(l => l.e > l.s).sort((a, c) => a.s - c.s);
+  for (const l of sorted) {
+    if (l.s < at) continue;
+    h += esc(t.slice(at, l.s));
+    const txt = esc(t.slice(l.s, l.e));
+    if (l.bad) h += `<span class="mv bad" title="Not placed: the position before it is unknown">${txt}</span>`;
+    else if (l.threat) h += `<span class="mv threat" data-g="${l.g}" data-n="${l.n}" data-threat='${esc(JSON.stringify(l.threat))}' title="A threat or idea, not a move played">${txt}</span>`;
+    else { const n = S.P.games[l.g]?.byId.get(l.n); h += `<span class="mv${n && isMain(n) ? ' ml' : ''}" data-g="${l.g}" data-n="${l.n}">${txt}</span>`; }
+    at = l.e;
+  }
+  h += esc(t.slice(at));
+  const tag = /^h[1-3]$/.test(b.t) ? b.t : 'p';
+  return `<${tag} data-b="${bi}">${h}</${tag}>`;
+}
+function isMain(n) { while (n.parent) { if (n.parent.kids[0] !== n) return false; n = n.parent; } return true; }
+function renderSection() {
+  if (!S.rec) return;
+  const s = S.sections[S.sec] || S.sections[0]; if (!s) { $('#text').innerHTML = ''; return; }
+  let h = '';
+  for (let i = s.start; i < s.end; i++) h += blockHtml(S.rec.blocks[i], i);
+  $('#text').innerHTML = h;
+  $('#secSel').value = String(S.sec);
+  $('#secPrev').disabled = S.sec === 0; $('#secNext').disabled = S.sec >= S.sections.length - 1;
+  markText(false);
+}
+function sectionOfBlock(bi) { return S.sections.findIndex(s => bi >= s.start && bi < s.end); }
+function markText(scroll) {
+  for (const el of document.querySelectorAll('#text .on')) el.classList.remove('on');
+  if (!S.g || !S.node) return;
+  const sel = `#text [data-g="${S.g.id}"][data-n="${S.node.id}"]:not(.threat)`;
+  let els = document.querySelectorAll(sel);
+  if (!els.length && scroll && S.node.refs?.length) {
+    const si = sectionOfBlock(S.node.refs[0]);
+    if (si >= 0 && si !== S.sec) { S.sec = si; renderSection(); els = document.querySelectorAll(sel); }
+  }
+  els.forEach(e => e.classList.add('on'));
+  if (scroll && els[0] && S.tab === 'book') {
+    const pane = $('#pane-book'); const r = els[0].getBoundingClientRect(), pr = pane.getBoundingClientRect();
+    const mobile = matchMedia('(max-width:900px)').matches;
+    if (mobile) { const top = $('.boardCol').getBoundingClientRect().bottom; if (r.top < top + 10 || r.bottom > innerHeight - 20) scrollTo({ top: scrollY + r.top - top - 80, behavior: 'smooth' }); }
+    else if (r.top < pr.top + 60 || r.bottom > pr.bottom - 20) pane.scrollTo({ top: pane.scrollTop + r.top - pr.top - pr.height / 3, behavior: 'smooth' });
+  }
+}
+$('#text').addEventListener('click', async e => {
+  const mv = e.target.closest('.mv[data-n]');
+  if (mv) {
+    const g = S.P.games[+mv.dataset.g]; const n = g?.byId.get(+mv.dataset.n); if (!n) return;
+    goTo(g, n, { follow: false });
+    if (mv.dataset.threat) { const th = JSON.parse(mv.dataset.threat); cg.setAutoShapes(th.map(([o, d], i) => ({ orig: o, dest: d, brush: i ? 'paleRed' : 'red' }))); setStatus(`Idea: <b>${esc(mv.textContent)}</b> (a threat, not a move played)`); }
+    return;
+  }
+  const mini = e.target.closest('.mini');
+  if (mini) {
+    if (mini.dataset.n) { const g = S.P.games[+mini.dataset.g]; goTo(g, g.byId.get(+mini.dataset.n), { follow: false }); }
+    else loosePosition(mini.dataset.fen);
+    return;
+  }
+  const sf = e.target.closest('[data-setfen]'); if (sf) { setFenDialog(+sf.dataset.setfen); return; }
+  const cl = e.target.closest('[data-claude]'); if (cl) { readDiagramWithClaude(+cl.dataset.claude, cl); return; }
+});
+$('#text').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('mini')) { e.preventDefault(); e.target.click(); } });
+$('#secSel').onchange = () => { S.sec = +$('#secSel').value; renderSection(); $('#pane-book').scrollTop = 0; savePos(); };
+$('#secPrev').onclick = () => { if (S.sec > 0) { S.sec--; renderSection(); $('#pane-book').scrollTop = 0; } };
+$('#secNext').onclick = () => { if (S.sec < S.sections.length - 1) { S.sec++; renderSection(); $('#pane-book').scrollTop = 0; } };
+
+function loosePosition(fen) {
+  const root = { id: 1, parent: null, san: null, fen, ply: 0, nags: [], comment: '', kids: [], refs: [] };
+  const g = { id: -1, title: 'Position from the book', chapter: '', startFen: fen, root, nodes: [root], byId: new Map([[1, root]]) };
+  goTo(g, root, { follow: false });
+}
+
+// diagram positions set by hand or by Claude
+function setFenDialog(bi) {
+  const cur = S.rec.settings.overrides[bi] || S.rec.blocks[bi].fen || '';
+  const mine = !!S.rec.settings.overrides[bi];
+  openDialog(`<h2>Set the diagram's position</h2>
+    <p class="muted small">Paste the position as FEN. You can build one on any board editor; the moves after this diagram will then be placed on the board.</p>
+    <input id="fenIn" type="text" value="${esc(cur)}" placeholder="e.g. r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3" aria-label="FEN">
+    <p id="fenErr" class="small" style="color:var(--bad)"></p>
+    <div class="row"><button id="fenOk" class="btn primary" type="button">Save</button>${mine ? '<button id="fenClear" class="btn" type="button">Clear</button>' : ''}<button class="btn" data-close type="button">Cancel</button></div>`);
+  $('#fenOk').onclick = async () => {
+    const v = $('#fenIn').value.trim();
+    const fen = fenInText(v.includes(' ') ? v : v + ' w - - 0 1');
+    if (!fen) { $('#fenErr').textContent = 'That is not a valid position (it needs exactly one king per side).'; return; }
+    await setOverride(bi, fen); closeDialog();
+  };
+  const c = $('#fenClear'); if (c) c.onclick = async () => { await setOverride(bi, null); closeDialog(); };
+}
+async function setOverride(bi, fen) {
+  if (fen) S.rec.settings.overrides[bi] = fen; else delete S.rec.settings.overrides[bi];
+  await reparse();
+}
+async function reparse() {
+  const keep = S.g && S.node ? { g: S.g.id, path: pathTo(S.node).map(n => n.san) } : null;
+  await saveRec(S.rec);
+  const before = S.P;
+  S.P = parse(S.rec); moveProgress(before, S.P, S.progress); store.saveProgress(S.progress).catch(() => { }); S.ex = makeExercises(S.P);
+  $('#gameSel').innerHTML = S.P.games.map(g => `<option value="${g.id}">${esc(g.title)}</option>`).join('');
+  $('#quality').textContent = `${S.P.games.length} games · ${S.P.linked} moves${S.P.unlinked ? ` · ${S.P.unlinked} unplaced` : ''}`;
+  renderSection();
+  const g = keep && S.P.games[keep.g];
+  if (g) { let n = g.root; for (const san of keep.path.slice(1)) { const c = n.kids.find(k => k.san === san); if (!c) break; n = c; } goTo(g, n, { follow: false }); }
+  trainer.reset(); if (S.tab === 'train') trainer.render();
+}
+async function readDiagramWithClaude(bi, btn) {
+  const b = S.rec.blocks[bi]; if (!(b?.img || b?.src) || !platform.readDiagram) return;
+  btn.disabled = true; btn.textContent = 'Reading…';
+  try {
+    const ans = await platform.readDiagram(b.img || await fetch(S.rec.base + b.src).then(r => r.blob()));
+    let board = String(ans?.fen || '').trim().split(' ')[0];
+    if (ans?.flipped) board = board.split('/').reverse().map(r => [...r].reverse().join('')).join('/');
+    const fen = fenInText(`${board} ${ans?.sideToMove === 'b' ? 'b' : 'w'} - - 0 1`);
+    if (!fen) throw new Error('The answer was not a valid position');
+    await setOverride(bi, fen);
+    toast('Position read. Check it against the picture; you can change it.');
+  } catch (err) {
+    btn.disabled = false; btn.textContent = 'Read with ' + platform.diagramReaderName;
+    toast(err?.code === 'not_granted' ? 'Claude was not allowed to read the diagram' : 'Could not read this diagram: ' + (err?.message || err));
+  }
+}
+
+// ---------- navigation ----------
+function goTo(g, n, { follow = true } = {}) {
+  if (!g || !n) return;
+  S.g = g; S.node = n;
+  if (!(S.tab === 'train' && trainer.active)) setBoard(n.fen, { last: lastOf(n) });
+  markText(follow);
+  renderMoves();
+  renderStatus();
+  analyse();
+  savePos();
+}
+function savePos() { if (S.rec && S.g && S.g.id >= 0) ls.set('pos:' + S.rec.id, { g: S.g.id, n: typeof S.node.id === 'number' ? S.node.id : S.g.root.id, sec: S.sec }); }
+function moveLabel(n) { const p = n.ply - 1; const num = Math.floor(p / 2) + 1; return (p % 2 === 0 ? num + '.' : num + '...') + n.san + n.nags.map(x => NAG_TEXT[x] || '').join(''); }
+function renderStatus() {
+  const n = S.node; if (!n) return;
+  const turn = n.fen.split(' ')[1] === 'w' ? 'White' : 'Black';
+  setStatus(`${n.parent ? `After <b>${esc(moveLabel(n))}</b>` : 'Start of the line'} · ${turn} to move · <span class="muted">${esc(S.g.title)}</span>`);
+  const also = n.fen === START ? [] : (S.P.index.get(posKey(n.fen)) || []).filter(([gi, ni]) => !(gi === S.g.id && ni === n.id));
+  const uniq = []; const seen = new Set(); for (const [gi, ni] of also) { if (seen.has(gi)) continue; seen.add(gi); uniq.push([gi, ni]); }
+  $('#alsoIn').innerHTML = uniq.length ? `Also reached in: ${uniq.slice(0, 6).map(([gi, ni]) => `<button type="button" data-g="${gi}" data-n="${ni}">${esc(S.P.games[gi].title.slice(0, 50))}</button>`).join(' ')}` : '';
+}
+function setStatus(h) { $('#status').innerHTML = h; }
+$('#alsoIn').addEventListener('click', e => { const b = e.target.closest('button[data-g]'); if (!b) return; const g = S.P.games[+b.dataset.g]; goTo(g, g.byId.get(+b.dataset.n)); });
+
+function nav(dir) {
+  if (S.tab === 'train' && trainer.active) return;
+  const n = S.node; if (!n) return;
+  if (dir === 'prev' && n.parent) goTo(S.g, n.parent);
+  else if (dir === 'next' && n.kids.length) goTo(S.g, n.kids[0]);
+  else if (dir === 'start') goTo(S.g, S.g.root);
+  else if (dir === 'end') { let x = n; while (x.kids.length) x = x.kids[0]; goTo(S.g, x); }
+  else if (dir === 'down' || dir === 'up') { const p = n.parent; if (!p) return; const i = p.kids.indexOf(n); const j = (i + (dir === 'down' ? 1 : -1) + p.kids.length) % p.kids.length; goTo(S.g, p.kids[j]); }
+  else if (dir === 'flip') { S.orient = S.orient === 'white' ? 'black' : 'white'; cg.set({ orientation: S.orient }); }
+}
+document.querySelector('.controls').addEventListener('click', e => { const b = e.target.closest('[data-nav]'); if (b) { if (b.dataset.nav === 'flip') { S.orient = S.orient === 'white' ? 'black' : 'white'; cg.set({ orientation: S.orient }); } else nav(b.dataset.nav); } });
+addEventListener('keydown', e => {
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || !$('#overlay').hidden || $('#study').hidden) return;
+  const k = { ArrowLeft: 'prev', ArrowRight: 'next', Home: 'start', End: 'end', ArrowDown: 'down', ArrowUp: 'up', f: 'flip' }[e.key];
+  if (k) { e.preventDefault(); if (k === 'flip') { S.orient = S.orient === 'white' ? 'black' : 'white'; cg.set({ orientation: S.orient }); } else nav(k); }
+});
+
+// ---------- move tree ----------
+function renderMoves() {
+  if (S.tab !== 'moves' || !S.g) return;
+  $('#gameSel').value = String(S.g.id);
+  const cur = S.node;
+  const mv = (n, force) => {
+    const p = n.ply - 1, num = Math.floor(p / 2) + 1;
+    const lbl = p % 2 === 0 ? `<span class="n">${num}.</span>` : force ? `<span class="n">${num}...</span>` : '';
+    return `${lbl}<span class="mv${n === cur ? ' on' : ''}${n.user ? ' user' : ''}" data-n="${n.id}">${esc(n.san)}${n.nags.map(x => esc(NAG_TEXT[x] || '')).join('')}</span> `;
+  };
+  const line = (n, depth) => {
+    let h = '', force = true;
+    while (n) {
+      h += mv(n, force); force = false;
+      const p = n.parent;
+      if (p && p.kids[0] === n && p.kids.length > 1) {
+        for (const v of p.kids.slice(1)) h += `<span class="var">${line(v, depth + 1)}</span>`;
+        force = true;
+      }
+      n = n.kids[0];
+    }
+    return h;
+  };
+  const r = S.g.root;
+  const h = r.kids.length ? line(r.kids[0], 0) : '';
+  $('#moves').innerHTML = `<div class="main">${h || '<span class="muted">No moves yet: play one on the board.</span>'}</div>`;
+  const on = $('#moves .on'); if (on) on.scrollIntoView({ block: 'nearest' });
+  const c = cur?.comment;
+  $('#nodeComment').textContent = c || ''; $('#nodeComment').classList.toggle('has', !!c);
+}
+$('#moves').addEventListener('click', e => { const m = e.target.closest('.mv[data-n]'); if (!m) return; const id = /^u/.test(m.dataset.n) ? m.dataset.n : +m.dataset.n; const n = S.g.byId.get(id); if (n) goTo(S.g, n, { follow: false }); });
+$('#gameSel').onchange = () => { const g = S.P.games[+$('#gameSel').value]; if (g) goTo(g, g.root); };
+
+// ---------- PGN ----------
+async function copy(text, what) { try { await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { openDialog(`<h2>${esc(what)}</h2><textarea readonly>${esc(text)}</textarea><div class="row"><button class="btn" data-close type="button">Close</button></div>`); } }
+$('#copyPgn').onclick = () => { if (S.g && S.g.id >= 0) copy(gameToPgn(S.g, { book: S.rec.title }), 'PGN of this game'); };
+$('#copyBookPgn').onclick = () => copy(bookToPgn(S.P, S.rec.title), 'PGN of the whole book');
+$('#dlPgn').onclick = async () => {
+  if (!platform.canSave) return;
+  try { await platform.save(S.rec.title.replace(/[^\w\- ]+/g, '').slice(0, 60) + '.pgn', bookToPgn(S.P, S.rec.title), 'application/x-chess-pgn'); }
+  catch (err) { toast('Download not saved' + (err?.message ? ': ' + err.message : '')); }
+};
+
+// ---------- engine ----------
+$('#engineBtn').onclick = () => {
+  S.engineOn = !S.engineOn;
+  $('#engineBtn').setAttribute('aria-pressed', String(S.engineOn));
+  $('#engineOut').hidden = !S.engineOn; $('#evalBar').hidden = !S.engineOn;
+  if (S.engineOn) { $('#engineOut').innerHTML = '<span class="muted">Starting Stockfish…</span>'; analyse(); } else engine?.stop();
+};
+function analyse() {
+  if (!S.engineOn || !S.node || (S.tab === 'train' && trainer.active)) return;
+  const fen = S.node.fen;
+  const c = new Chess(fen);
+  if (c.isGameOver()) { $('#engineOut').innerHTML = `<span class="muted">${c.isCheckmate() ? 'Checkmate' : 'Game over'}</span>`; setEval(c.isCheckmate() ? (c.turn() === 'w' ? -10000 : 10000) : 0, c.isCheckmate() ? '#' : '0'); return; }
+  getEngine().analyse(fen, {
+    depth: 24, multipv: 3, onInfo: ({ depth, lines }) => {
+      if (S.node.fen !== fen) return;
+      const ply = S.node.ply;
+      $('#engineOut').innerHTML = lines.map((l, i) => `<div class="pv"><span class="ev">${fmtEval(l)}</span><span>${l.pv.slice(0, 10).map((s, j) => { const p = ply + j; return `${p % 2 === 0 ? `<span class="muted">${p / 2 + 1}.</span>` : j === 0 ? `<span class="muted">${(p + 1) / 2}...</span>` : ''}<span class="m" data-l="${i}" data-j="${j}">${esc(s)}</span>`; }).join(' ')}</span></div>`).join('') + `<div class="meta">${esc(engine.flavor || 'Stockfish')} · depth ${depth}</div>`;
+      $('#engineOut')._lines = lines;
+      const top = lines[0]; if (top) setEval(top.mate != null ? (top.mate > 0 ? 10000 : -10000) : top.cp, fmtEval(top));
+      if (top?.uci?.[0]) cg.setAutoShapes([{ orig: top.uci[0].slice(0, 2), dest: top.uci[0].slice(2, 4), brush: 'paleBlue' }]);
+    }
+  }).catch(() => { $('#engineOut').innerHTML = '<span class="muted">Stockfish could not start here.</span>'; });
+}
+function setEval(cp, txt) { const p = 50 + 50 * (2 / (1 + Math.exp(-0.004 * cp)) - 1); $('#evalFill').style.height = (S.orient === 'white' ? p : 100 - p) + '%'; $('#evalNum').textContent = txt; }
+$('#engineOut').addEventListener('click', e => {
+  const m = e.target.closest('.m'); if (!m) return;
+  const l = $('#engineOut')._lines?.[+m.dataset.l]; if (!l) return;
+  let n = S.node;
+  for (let j = 0; j <= +m.dataset.j; j++) {
+    const c = new Chess(n.fen); let mv; try { mv = c.move(l.pv[j]); } catch { break; }
+    let child = n.kids.find(k => k.san === mv.san);
+    if (!child) { child = { id: 'u' + (++S.uid), parent: n, san: mv.san, fen: c.fen(), ply: n.ply + 1, nags: [], comment: '', kids: [], user: true, refs: [], ft: [mv.from, mv.to] }; n.kids.push(child); S.g.byId.set(child.id, child); }
+    n = child;
+  }
+  goTo(S.g, n, { follow: true });
+});
+
+// ---------- tabs ----------
+function switchTab(t) {
+  S.tab = t;
+  for (const b of document.querySelectorAll('.tabs [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === t));
+  for (const p of ['book', 'moves', 'train']) $('#pane-' + p).hidden = p !== t;
+  if (t === 'moves') renderMoves();
+  if (t === 'train') trainer.render();
+  else { if (trainer.active) trainer.stop(); if (S.node) { setBoard(S.node.fen, { last: lastOf(S.node) }); analyse(); } }
+  if (t === 'book') markText(true);
+}
+document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) switchTab(b.dataset.tab); });
+
+// ---------- settings ----------
+$('#settingsBtn').onclick = () => {
+  const r = S.rec; const sus = suspectFigurines(r.blocks);
+  const opts = [['', 'leave as is'], ['K', 'King'], ['Q', 'Queen'], ['R', 'Rook'], ['B', 'Bishop'], ['N', 'Knight'], ['', 'Pawn (remove)']];
+  openDialog(`<h2>Book settings</h2>
+  <label>Title<input id="sTitle" type="text" value="${esc(r.title)}"></label>
+  <label>Piece letters in this book<br><select id="sLang">${Object.entries(LANGS).map(([k, v]) => `<option value="${k}" ${k === r.settings.lang ? 'selected' : ''}>${esc(v.name)} (${v.p.split('').join(' ')})</option>`).join('')}</select></label>
+  ${sus.length ? `<div><b>Symbols that look like pieces</b><p class="muted small">These characters appear right before squares (like "?f3"), so they are probably figurines from a special font. Tell the app which piece each one is.</p>
+  <div class="figmap">${sus.map(([ch, n], i) => `<span class="ch">${esc(ch)}</span><span class="small muted">seen ${n} times</span><select data-ch="${i}">${opts.map(([v, l], j) => `<option value="${j}" ${(r.settings.custom[ch] === v && v !== '' && j < 6) || (j === 0 && r.settings.custom[ch] === undefined) || (j === 6 && r.settings.custom[ch] === '') ? 'selected' : ''}>${l}</option>`).join('')}</select>`).join('')}</div></div>` : '<p class="muted small">No unusual piece symbols found.</p>'}
+  <p class="muted small">${r.kind === 'pdf' ? 'PDF' : r.kind === 'epub' ? 'EPUB' : 'Text'} · ${r.blocks.length} paragraphs · ${S.P.linked} moves placed, ${S.P.unlinked} not placed.</p>
+  <div class="row"><button id="sSave" class="btn primary" type="button">Save and re-read</button><button class="btn" data-close type="button">Cancel</button></div>`);
+  $('#sSave').onclick = async () => {
+    r.title = $('#sTitle').value.trim() || r.title; r.settings.lang = $('#sLang').value;
+    const custom = {};
+    document.querySelectorAll('.figmap select').forEach(s => { const ch = sus[+s.dataset.ch][0]; const j = +s.value; if (j > 0) custom[ch] = opts[j][0]; });
+    r.settings.custom = custom;
+    $('#bookTitle').textContent = r.title;
+    closeDialog(); await reparse(); toast('Book re-read with the new settings');
+  };
+};
+
+// ---------- PDF page view ----------
+$('#pageBtn').onclick = async () => {
+  if (S.rec.pages) return scannedPage();
+  if (S.rec.kind !== 'pdf' || !S.rec.pdfData) { toast('The original pages are not stored for this book'); return; }
+  const sec = S.sections[S.sec]; const first = S.rec.blocks.slice(sec.start, sec.end).find(b => b.page);
+  let page = first?.page || 1;
+  openDialog(`<h2>Original page</h2><div class="row"><button id="pgPrev" class="btn" type="button">Previous</button><span id="pgNum"></span><button id="pgNext" class="btn" type="button">Next</button><button class="btn" data-close type="button">Close</button></div><canvas id="pgCanvas"></canvas>`);
+  if (!S.pdf) S.pdf = await self.pdfjsLib.getDocument({ data: S.rec.pdfData.slice(0), isEvalSupported: false }).promise;
+  const draw = async () => {
+    const p = await S.pdf.getPage(page); const vp = p.getViewport({ scale: 1.6 });
+    const cv = $('#pgCanvas'); if (!cv) return; cv.width = vp.width; cv.height = vp.height;
+    await p.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+    $('#pgNum').textContent = `Page ${page} of ${S.pdf.numPages}`;
+  };
+  $('#pgPrev').onclick = () => { if (page > 1) { page--; draw(); } };
+  $('#pgNext').onclick = () => { if (page < S.pdf.numPages) { page++; draw(); } };
+  draw();
+};
+
+// a scanned book shows the page photo, starting at the page being read
+function scannedPage() {
+  const pane = $('#pane-book').getBoundingClientRect(), top = Math.max(pane.top, 0);
+  const seen = [...document.querySelectorAll('#text [data-b]')].find(e => e.getBoundingClientRect().bottom > top + 60);
+  const numbers = S.rec.blocks.map(b => b.page).filter(Boolean), max = Math.max(1, ...numbers);
+  let page = S.rec.blocks[+seen?.dataset.b]?.page || 1;
+  openDialog(`<h2>Original page</h2><div class="row"><button id="pgPrev" class="btn" type="button">Previous</button><span id="pgNum"></span><button id="pgNext" class="btn" type="button">Next</button><button class="btn" data-close type="button">Close</button></div><img id="pgImg" alt="Photo of the page" style="width:100%">`);
+  const draw = () => {
+    $('#pgImg').src = S.rec.pages.replace('{n}', page).replace('{nnnn}', String(page).padStart(4, '0'));
+    $('#pgNum').textContent = `Page ${page} of ${max}`;
+  };
+  $('#pgPrev').onclick = () => { if (page > 1) { page--; draw(); } };
+  $('#pgNext').onclick = () => { if (page < max) { page++; draw(); } };
+  draw();
+}
+
+// ---------- position search across books ----------
+$('#posSearch').addEventListener('submit', async e => {
+  e.preventDefault();
+  const v = $('#posFen').value.trim(); const out = $('#posResults');
+  const fen = fenInText(v.split(' ').length >= 2 ? v : v + ' w - - 0 1');
+  if (!fen) { out.innerHTML = '<p class="muted">Paste a valid FEN.</p>'; return; }
+  const key = posKey(v.split(' ').length >= 4 ? v : fen).split(' ').slice(0, v.split(' ').length >= 2 ? 2 : 1).join(' ');
+  out.innerHTML = '<p class="muted">Searching…</p>';
+  const list = await store.list(); const hits = [];
+  for (const m of list) {
+    const rec = await store.get(m.id); if (!rec) continue;
+    const P = parse(rec);
+    for (const g of P.games) for (const n of g.nodes) if (n.fen.startsWith(key)) { hits.push({ rec, g, n }); break; }
+  }
+  out.innerHTML = hits.length ? hits.slice(0, 50).map((h, i) => `<button type="button" class="result" data-i="${i}">${miniBoard(h.n.fen, 'style="width:64px"')}<span><b>${esc(h.rec.title)}</b><br>${esc(h.g.title)}${h.n.parent ? ' · after ' + esc(moveLabel(h.n)) : ''}</span></button>`).join('') : '<p class="muted">Not found in your books.</p>';
+  out._hits = hits;
+});
+$('#posResults').addEventListener('click', async e => {
+  const b = e.target.closest('.result'); if (!b) return; const h = $('#posResults')._hits[+b.dataset.i];
+  await openBook(h.rec.id); const g = S.P.games[h.g.id]; const n = g && [...g.nodes].find(x => x.fen === h.n.fen); if (n) goTo(g, n);
+});
+
+// ---------- start ----------
+(async () => {
+  const ok = await store.ok();
+  if (!ok) toast('This browser blocks local storage, so books will not be kept after you close the page', 6000);
+  const q = new URLSearchParams(location.search);
+  if (q.get('back')?.startsWith('/')) { $('#backLink').href = q.get('back'); $('#backLink').hidden = false; }
+  if (q.get('lesson')) {  // opened from Bookscan: go straight to that book
+    try {
+      const { rec, fresh } = await openLesson(q, { parse });
+      if (fresh) { rec.settings.lang = rec.settings.lang || detectLang(rec.blocks); await saveRec(rec); }
+      if (fresh && rec.moved) { const old = rec.moved; delete rec.moved; const p = await store.progress(rec.id); moveProgress(old, parse(rec), p); await store.saveProgress(p); }
+      openBook(rec.id, rec);
+    } catch (err) { showView('library'); toast('Could not open the scanned book: ' + (err?.message || err), 6000); }
+    return;
+  }
+  const last = ls.get('lastBook', null);
+  const list = ok ? await store.list().catch(() => []) : [];
+  if (last && ls.get('view', 'study') === 'study' && list.some(b => b.id === last)) openBook(last);
+  else if (!list.length) openSample();
+  else showView('library');
+})();
+}

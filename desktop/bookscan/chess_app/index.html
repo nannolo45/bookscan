@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bookscan: chess board</title>
+<link rel="stylesheet" href="lib/chessground.base.css">
+<link rel="stylesheet" href="lib/chessground.brown.css">
+<link rel="stylesheet" href="lib/chessground.cburnett.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <a id="backLink" class="ghost" hidden>Back to Bookscan</a>
+  <button id="homeBtn" class="brand" type="button" aria-label="Library">
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M5 21h14v-2H5zm2-3h10l-1.2-6.2 1.7-1.8-1.4-3.6L14 7.6V6h1V4h-2V2h-2v2H9v2h1v1.6L7.9 6.4 6.5 10l1.7 1.8z"/></svg>
+    <span>Chess book lessons</span>
+  </button>
+  <div id="bookTitle" class="booktitle"></div>
+  <button id="settingsBtn" class="ghost" type="button" hidden>Settings</button>
+</header>
+
+<main>
+  <!-- LIBRARY -->
+  <section id="library" class="view">
+    <div class="hero">
+      <div class="heroText">
+        <h1>Your chess books, on a live board</h1>
+        <p>Open an EPUB or PDF. Every move in the text becomes clickable, variations go into a proper move tree, Stockfish analyses any position, and the book turns into exercises and line drills. Books stay in this browser: nothing is uploaded.</p>
+        <div class="row">
+          <label class="btn primary" for="fileIn">Open EPUB or PDF</label>
+          <input id="fileIn" type="file" accept=".epub,.pdf,application/epub+zip,application/pdf" multiple hidden>
+          <button id="pasteBtn" class="btn" type="button">Paste text</button>
+          <button id="sampleBtn" class="btn" type="button">Open the sample lesson</button>
+        </div>
+        <p id="dropHint" class="muted small">Or drop files anywhere on this page.</p>
+      </div>
+      <div id="heroBoard" class="heroBoard" aria-hidden="true"></div>
+    </div>
+    <div class="wrap">
+      <h2>Library</h2>
+      <div id="books" class="books"></div>
+      <div class="row libTools">
+        <button id="exportLib" class="btn" type="button" data-needs-save hidden>Export library</button>
+        <label class="btn" for="importLib">Import library</label>
+        <input id="importLib" type="file" accept=".zip,application/zip" hidden>
+        <span class="muted small">A .zip of every book, diagram position and training record, to move your library to another browser or app.</span>
+      </div>
+      <h2>Find a position in all your books</h2>
+      <form id="posSearch" class="row">
+        <input id="posFen" type="text" placeholder="Paste a FEN, e.g. rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6" aria-label="FEN to search">
+        <button class="btn" type="submit">Search</button>
+      </form>
+      <div id="posResults" class="results"></div>
+    </div>
+  </section>
+
+  <!-- STUDY -->
+  <section id="study" class="view" hidden>
+    <div class="boardCol">
+      <div class="boardRow">
+        <div id="evalBar" class="evalBar" hidden><div id="evalFill"></div><span id="evalNum"></span></div>
+        <div class="boardBox"><div id="board"></div></div>
+      </div>
+      <div class="controls">
+        <button type="button" data-nav="start" aria-label="Start">⏮</button>
+        <button type="button" data-nav="prev" aria-label="Previous move">◀</button>
+        <button type="button" data-nav="next" aria-label="Next move">▶</button>
+        <button type="button" data-nav="end" aria-label="End of line">⏭</button>
+        <button type="button" data-nav="flip" aria-label="Flip board">⇅</button>
+        <button type="button" id="engineBtn" class="toggle" aria-pressed="false">Engine</button>
+      </div>
+      <div id="status" class="status"></div>
+      <div id="engineOut" class="engineOut" hidden></div>
+      <div id="alsoIn" class="alsoIn"></div>
+    </div>
+    <div class="sideCol">
+      <nav class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="book" aria-selected="true">Book</button>
+        <button type="button" role="tab" data-tab="moves" aria-selected="false">Moves</button>
+        <button type="button" role="tab" data-tab="train" aria-selected="false">Train</button>
+      </nav>
+      <div id="pane-book" class="pane">
+        <div class="secBar">
+          <select id="secSel" aria-label="Chapter"></select>
+          <span id="quality" class="chip"></span>
+          <button id="pageBtn" class="ghost small" type="button" hidden>Original page</button>
+        </div>
+        <article id="text" class="booktext"></article>
+        <div class="secNav"><button id="secPrev" class="btn" type="button">Previous section</button><button id="secNext" class="btn" type="button">Next section</button></div>
+      </div>
+      <div id="pane-moves" class="pane" hidden>
+        <div class="secBar"><select id="gameSel" aria-label="Game"></select></div>
+        <div id="moves" class="moves"></div>
+        <div id="nodeComment" class="nodeComment"></div>
+        <div class="row">
+          <button id="copyPgn" class="btn" type="button">Copy PGN of this game</button>
+          <button id="copyBookPgn" class="btn" type="button">Copy PGN of the book</button>
+          <button id="dlPgn" class="btn" type="button" hidden>Download book PGN</button>
+        </div>
+      </div>
+      <div id="pane-train" class="pane" hidden></div>
+    </div>
+  </section>
+</main>
+
+<div id="overlay" class="overlay" hidden><div class="dialog" role="dialog" aria-modal="true" id="dialog"></div></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="lib/jszip.min.js"></script>
+<script src="lib/pdf.min.js"></script>
+<script src="js/host.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
