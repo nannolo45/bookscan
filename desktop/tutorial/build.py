@@ -34,7 +34,7 @@ S=[
   ('⏮','Start of the game.'),('◀','One move back.'),('▶','One move forward.'),('⏭','End of the line.'),
   ('⇅','Turn the board around.'),
   ('Engine','Switch Stockfish on or off.'),
-  ('✎','Write your own note on this move.'),
+  ('✎ Annotate','Write your own note on this move, with words and moves.'),
   ('+ Repertoire','Add this line to the openings you play. It shows ✓ when the move is already in there.')]),
  ('split','More room for the text, or for the board',[
   ('The bar','Drag it up for more text, or down for a bigger board. The app remembers it. Double-tap it to go back to normal.')]),
@@ -63,24 +63,30 @@ S=[
   ('Ask Lichess first','Shows the deep analysis Lichess has stored for well-known positions, mostly openings. It needs a connection, and sends the positions you look at to lichess.org. For any other position Stockfish runs on your phone.'),
   ('Save','Starts again with the new settings.')]),
  'The pale blue arrow on the board is Stockfish’s favourite move.']),
-('moves','Your notes','Try moves and write notes',"Drag a piece, or tap it and then tap a square. If the book doesn’t have your move, a green bar asks what to do with it.",[
- ('mine','After playing a move that is not in the book',[
-  ('Keep','Saves your line with the book.'),
-  ('Note','Write something about this move. That keeps the line too.'),
-  ('Discard','Throws the line away and goes back to the book.')]),
- 'If you do nothing, your moves disappear when you close the book.',
+('moves','Your notes','Try moves and write notes',"Drag a piece, or tap it and then tap a square. Try whatever you like: moves you only explore are forgotten when you go back to the book. To keep them, tap <b>✎ Annotate</b>.",[
+ ('mine','While you explore a move that is not in the book',[
+  ('✎ Annotate','Starts a note with the moves you just tried.'),
+  ('Back','Returns to the book. Nothing is saved.')]),
+ 'You can also tap <b>✎ Annotate</b> first, on any move of the book, and then play. Every move you play goes into the note until you tap Done.',
  ('note','Writing a note',[
-  ('Your note','Anything you want to remember.'),
-  ('Save','Puts it in the book. For a note on one of the book’s own moves, tap <b>✎</b> under the board.')]),
+  ('✕','Closes the note without saving the changes.'),
+  ('Done','Saves the note in the book.'),
+  ('Colour','Give each kind of note its own colour, so you can find it again.'),
+  ('A move in the note','Tap it to go to that position. Then play a different move to add a variation, also inside another variation.'),
+  ('✎','Splits the line after this move, so you can write something there.'),
+  ('⌫','Takes back the last move of this line.'),
+  ('Your words','Tap here to type.')]),
  ('note-text','Your note in the book’s text',[
-  ('Your note','Green, so you can tell it from the book’s own words.'),
-  ('Your move','Tap it to see it on the board.'),
-  ('Remove','Deletes your line and its notes. It asks first.')]),
+  ('Your note','It has the colour you chose, so you can tell it from the book’s own words.'),
+  ('Your move','Tap it to see it on the board. There you can also delete the note.'),
+  ('✎','Change the note.')]),
  ('moves','The Moves tab',[
   ('Game','Tap to choose another game or page of this book.'),
-  ('My notes','A list of all your notes in this book. Tap one to go there.'),
-  ('Your move','Green is a line you kept. Moves you only tried are in <i>italics</i>.'),
+  ('My notes','A list of all your notes in this book.'),
+  ('Your move','Moves in your notes have the colour of the note.'),
   ('The book’s move','Bold is the main line, indented is a side line. Tap any move to go there.')]),
+ ('mynotes','The list of your notes',[
+  ('All','Shows every note.'),('A colour','Shows only the notes of that colour.'),('A note','Tap it to go there in the book.')]),
  'Further down in this tab you can copy the game or the whole book as PGN.']),
 ('exercises','Exercises','Practise with exercises',"The app turns the book into training. Open a book and tap Train.",[
  ('exercises','The Train tab of a book',[

@@ -25,13 +25,20 @@ module.exports=async({p,shot,click,move,wait,top,base,srv,HERE})=>{
  // the bar between board and text
  const drag=async d=>{const r=await p.locator('#study .splitter').boundingBox(),x=r.x+r.width/2,y=r.y+r.height/2;await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x,y+d/2,{steps:4});await p.mouse.move(x,y+d,{steps:4});await p.mouse.up();await wait(400)};
  await drag(-170);await shot('split',['#study .splitter']);await p.locator('#study .splitter').dblclick();await wait(300);
- // own moves
- await move('#board','g8','f6');await move('#board','f3','g5');await move('#board','d7','d5');
- await shot('mine',['#mineKeep','#mineNote','#mineDrop']);
- await click('#mineNote');await wait(200);await p.fill('#noteText','The Fried Liver idea: look at f7 after 5.exd5.');await shot('note',['#noteText','#noteOk']);await click('#noteOk');await wait(400);
+ // own moves and notes
+ await move('#board','g8','f6');await move('#board','f3','g5');
+ await shot('mine',['#mineNote','#mineDrop']);
+ await click('#mineNote');await wait(200);await move('#board','d7','d5');await move('#board','e4','d5');await move('#board','c6','a5');
+ await p.locator('#composer textarea').last().fill('Safer than taking on d5.');
+ await click('#composer .cLine .mv',{text:'exd5'});await wait(200);await move('#board','f6','d5');
+ await click('#composer .cLine .mv',{text:'Ng5'});await wait(300);
+ await shot('note',['[data-c=undo]','[data-c=done]','.cDot[data-v=blue]','.cLine .mv','.cLine.on [data-c=split]','.cLine [data-c=back]','#composer textarea >> nth=1']);
+ await click('[data-c=done]');await wait(400);
  await p.locator('.myNote').first().evaluate(e=>{const P=document.querySelector('#pane-book');P.scrollTop+=e.getBoundingClientRect().top-P.getBoundingClientRect().top-65});await wait(200);
- await shot('note-text',['.myNote','.myNote .mv','#mineDrop']);
- await click('.tabs [data-tab=moves]');await wait(300);
+ await shot('note-text',['.myNote .nText','.myNote .mv','.myNote [data-note]']);
+ await click('#text .mv',{text:'Nf3'});await click('#noteBtn');await wait(200);await click('.cDot[data-v=blue]');await p.locator('#composer textarea').first().fill('Develops and attacks e5.');await click('[data-c=done]');await wait(300);
+ await click('.tabs [data-tab=moves]');await wait(200);await click('#myNotes');await wait(300);
+ await shot('mynotes',['.cColors [data-only=""]','.cColors [data-only=blue]','.noteRow']);await click('[data-close]');
  await shot('moves',['#gameSel','#myNotes','#moves .mv.mine','#moves .mv']);
  await click('.tabs [data-tab=book]');await click('#text .mv',{text:'Bc4'});
  // large reading view
