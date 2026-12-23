@@ -16,18 +16,27 @@ module.exports=async({p,shot,click,move,wait,top,base,srv,HERE})=>{
  // the Italian book
  await click('.bookOpen',{text:'Italian'});await p.waitForSelector('#text .mv');await wait(700);
  await click('#text .mv',{text:'Bc4'});await wait(400);
- await shot('book-board',['#homeBtn','#settingsBtn','#helpBtn','[data-nav=start]','[data-nav=prev]','[data-nav=next]','[data-nav=end]','[data-nav=flip]','#engineBtn','#repAdd']);
+ await shot('book-board',['#homeBtn','#settingsBtn','#helpBtn','[data-nav=start]','[data-nav=prev]','[data-nav=next]','[data-nav=end]','[data-nav=flip]','#engineBtn','#noteBtn','#repAdd']);
  await shot('book-text',['#pane-book .mv.on','.tabs','#secStepPrev','#secSel','#secStepNext','#readBtn']);
  await click('#secSel');await wait(300);await shot('contents',['.contentsList button','.contentsHead [data-close]']);await click('[data-close]');
  await click('#engineBtn');await p.waitForFunction(()=>/depth (1[4-9]|2\d)/.test(document.querySelector('#engineOut').textContent),null,{timeout:90000});
- await shot('engine',['#engineBtn','#evalBar','#engineOut .pv']);await click('#engineBtn');
+ await shot('engine',['#engineBtn','#evalBar','#engineOut .pv','[data-a=lichess]','#engineOut [data-a=set]']);
+ await click('#engineOut [data-a=set]');await wait(200);await shot('engine-set',['#eLines','#eTime','#eThreads','#eHash','#eLichess','#eOk']);await click('[data-close]');await click('#engineBtn');await click('#text .mv',{text:'Bc4'});
+ // the bar between board and text
+ const drag=async d=>{const r=await p.locator('#study .splitter').boundingBox(),x=r.x+r.width/2,y=r.y+r.height/2;await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x,y+d/2,{steps:4});await p.mouse.move(x,y+d,{steps:4});await p.mouse.up();await wait(400)};
+ await drag(-170);await shot('split',['#study .splitter']);await p.locator('#study .splitter').dblclick();await wait(300);
  // own moves
- await click('.tabs [data-tab=moves]');await move('#board','g8','f6');await move('#board','f3','g5');
- await shot('moves',['#gameSel','#moves .mv.user','#moves .mv']);
- await click('.tabs [data-tab=book]');
+ await move('#board','g8','f6');await move('#board','f3','g5');await move('#board','d7','d5');
+ await shot('mine',['#mineKeep','#mineNote','#mineDrop']);
+ await click('#mineNote');await wait(200);await p.fill('#noteText','The Fried Liver idea: look at f7 after 5.exd5.');await shot('note',['#noteText','#noteOk']);await click('#noteOk');await wait(400);
+ await p.locator('.myNote').first().evaluate(e=>{const P=document.querySelector('#pane-book');P.scrollTop+=e.getBoundingClientRect().top-P.getBoundingClientRect().top-65});await wait(200);
+ await shot('note-text',['.myNote','.myNote .mv','#mineDrop']);
+ await click('.tabs [data-tab=moves]');await wait(300);
+ await shot('moves',['#gameSel','#myNotes','#moves .mv.mine','#moves .mv']);
+ await click('.tabs [data-tab=book]');await click('#text .mv',{text:'Bc4'});
  // large reading view
  await click('#readBtn');await wait(400);await click('#text .mv',{text:'Bc5'});await wait(400);
- await shot('reading',['[data-size="-1"]','[data-size="1"]','#readBtn','#text .mv.on','.controls [data-nav=prev]','.controls [data-nav=next]','#peekClose'],{x:0,y:0,width:412,height:672});
+ await shot('reading',['[data-size="-1"]','[data-size="1"]','#readBtn','#text .mv.on','.controls [data-nav=prev]','.controls [data-nav=next]','#peekClose']);
  await click('#peekClose');await click('#readBtn');
  await click('#settingsBtn');await wait(200);await shot('settings',['#sTitle','#sSave']);await click('[data-close]');
  // add to a repertoire
@@ -82,7 +91,10 @@ module.exports=async({p,shot,click,move,wait,top,base,srv,HERE})=>{
  await p.evaluate(()=>scrollTo(0,0));await click('.bookOpen',{text:'Sample lesson'});await p.waitForSelector('#text .mv');await wait(500);
  await click('.tabs [data-tab=train]');await wait(300);const pt=async(s,d)=>{await p.evaluate(([s,d])=>{const P=document.querySelector('#pane-train');P.scrollTop+=document.querySelector(s).getBoundingClientRect().top-P.getBoundingClientRect().top-d},[s,d]);await wait(200)};
  await pt('#exStart',150);await shot('exercises',['[data-tab=train]','#exStart','.trainGrid details summary']);
- const low={x:0,y:520,width:412,height:340};await pt('#gGame',130);await shot('guess',['#gGame','#gSide','#gStart'],low);await pt('#dGame',130);await shot('drill',['#dGame','#dSide','#dStart'],low);await pt('.trainGrid details',100);
- await click('.trainGrid details summary');await click('.exList [data-ex]',{text:'Paul Morphy',nth:0});await wait(600);await pt('#tPrompt',30);
- await shot('exercise',['#tPrompt','#tBtns button >> nth=0','#tBtns button >> nth=1','#tBtns button >> nth=2']);
+ await drag(-150);const low={x:0,y:370,width:412,height:490};await pt('#gGame',130);await shot('guess',['#gGame','#gSide','#gStart','#gLine'],low);await pt('#dGame',70);await shot('drill',['#dGame','#dSide','#dStart','#dLine','#dNotes','#tAuto'],low);await p.locator('#study .splitter').dblclick();await wait(300);await pt('.trainGrid details',100);
+ await click('.trainGrid details summary');await click('.exList [data-ex]',{text:'Paul Morphy',nth:0});await wait(600);
+ await shot('exercise',['#tPrompt','#tBtns button >> nth=0','#tBtns button >> nth=1','#tBtns button >> nth=2','#tBack']);
+ await click('#tBack');await wait(300);await click('#gStart');await p.waitForFunction(()=>document.querySelector('#tPrompt')?.textContent==='Your move');await wait(400);await move('#board','e2','e4');
+ await p.waitForFunction(()=>/Opponent played/.test(document.querySelector('#tFb').textContent));await wait(500);
+ await shot('drilling',['#tScore','#tBtns button >> nth=0','#tBtns button >> nth=1','#tBack','#tFb']);
 };

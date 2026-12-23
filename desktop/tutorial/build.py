@@ -34,7 +34,10 @@ S=[
   ('⏮','Start of the game.'),('◀','One move back.'),('▶','One move forward.'),('⏭','End of the line.'),
   ('⇅','Turn the board around.'),
   ('Engine','Switch Stockfish on or off.'),
+  ('✎','Write your own note on this move.'),
   ('+ Repertoire','Add this line to the openings you play. It shows ✓ when the move is already in there.')]),
+ ('split','More room for the text, or for the board',[
+  ('The bar','Drag it up for more text, or down for a bigger board. The app remembers it. Double-tap it to go back to normal.')]),
  ('contents','The contents list',[
   ('A page of the book','Tap one to go there. Courses are grouped by chapter, and long lists get a search box.'),
   ('✕','Close the list.')])]),
@@ -45,18 +48,40 @@ S=[
   ('A move','Tap it to bring up the small board.'),
   ('◀','One move back.'),('▶','One move forward.'),
   ('✕','Put the small board away and keep reading.')])]),
-('engine','Engine','Ask Stockfish',"Tap Engine and Stockfish looks at the position on the board, on your phone and without a connection.",[
+('engine','Engine','Ask Stockfish',"Tap Engine and Stockfish looks at the position on the board. It runs on your phone, without a connection.",[
  ('engine','Stockfish switched on',[
   ('Engine','Blue means it is on. Tap again to stop it and save battery.'),
   ('Score bar','The more white in the bar, the better White stands.'),
-  ('Best line','The score comes first. Plus is good for White, minus is good for Black, and # means mate. Tap a move in the line to play up to it on the board.')]),
+  ('Best line','The score comes first. Plus is good for White, minus is good for Black, and # means mate. Swipe the line sideways to see more of it, or tap a move to play up to it on the board. The next best lines are below.'),
+  ('Lichess ↗','Opens this position on lichess.org, in your browser.'),
+  ('Engine settings','How long it thinks, how many lines it shows, and more. The text on the left says how deep it has looked so far.')]),
+ ('engine-set','Engine settings',[
+  ('Lines shown','From 1 to 5. Fewer lines let it look deeper in the same time.'),
+  ('Time for each position','How long it keeps thinking, from 5 seconds to 5 minutes.'),
+  ('Processor cores','More is faster, but warms the phone and uses more battery.'),
+  ('Memory','64 MB is fine for most positions. More helps with long thinking times.'),
+  ('Ask Lichess first','Shows the deep analysis Lichess has stored for well-known positions, mostly openings. It needs a connection, and sends the positions you look at to lichess.org. For any other position Stockfish runs on your phone.'),
+  ('Save','Starts again with the new settings.')]),
  'The pale blue arrow on the board is Stockfish’s favourite move.']),
-('moves','Own moves','Try your own moves',"Drag a piece, or tap it and then tap a square. If the book doesn’t have your move, it becomes a side line.",[
- ('moves','The Moves tab, with a move that is not in the book',[
+('moves','Your notes','Try moves and write notes',"Drag a piece, or tap it and then tap a square. If the book doesn’t have your move, a green bar asks what to do with it.",[
+ ('mine','After playing a move that is not in the book',[
+  ('Keep','Saves your line with the book.'),
+  ('Note','Write something about this move. That keeps the line too.'),
+  ('Discard','Throws the line away and goes back to the book.')]),
+ 'If you do nothing, your moves disappear when you close the book.',
+ ('note','Writing a note',[
+  ('Your note','Anything you want to remember.'),
+  ('Save','Puts it in the book. For a note on one of the book’s own moves, tap <b>✎</b> under the board.')]),
+ ('note-text','Your note in the book’s text',[
+  ('Your note','Green, so you can tell it from the book’s own words.'),
+  ('Your move','Tap it to see it on the board.'),
+  ('Remove','Deletes your line and its notes. It asks first.')]),
+ ('moves','The Moves tab',[
   ('Game','Tap to choose another game or page of this book.'),
-  ('Your move','Moves you tried are in <i>italics</i>, so you can tell them from the book’s.'),
+  ('My notes','A list of all your notes in this book. Tap one to go there.'),
+  ('Your move','Green is a line you kept. Moves you only tried are in <i>italics</i>.'),
   ('The book’s move','Bold is the main line, indented is a side line. Tap any move to go there.')]),
- '<b>Your own moves are not saved.</b> They are gone when you close the book. To keep a line, tap <b>+ Repertoire</b>. Further down in this tab you can copy the game or the whole book as PGN.']),
+ 'Further down in this tab you can copy the game or the whole book as PGN.']),
 ('exercises','Exercises','Practise with exercises',"The app turns the book into training. Open a book and tap Train.",[
  ('exercises','The Train tab of a book',[
   ('Train','Exercises, Guess the move and Drill the lines are all here.'),
@@ -65,13 +90,24 @@ S=[
  ('exercise','Solving an exercise: play your move on the board',[
   ('The task','Whose move it is. Below it you see what to look for.'),
   ('Hint','Marks the piece that has to move.'),
-  ('Show the move','Plays the answer for you.'),
-  ('Skip','On to the next one.')]),
+  ('Show','Plays the answer for you.'),
+  ('Skip','On to the next one.'),
+  ('✕','Stops the training.')]),
  'If you use a hint, the exercise comes back soon. If you find another good move, Stockfish checks it and can count it as solved.',
  ('guess','Guess the move: play a whole game as one side',[
-  ('Game','Which game from the book.'),('Side','Play as White or as Black.'),('Start','Two points for the book’s move on the first try, one for an equally good one or a second try.')]),
+  ('Game','Which game from the book.'),('Side','Play as White or as Black.'),('Start','Two points for the book’s move on the first try, one for an equally good one or a second try.'),
+  ('Choose a side line','Play one of the book’s side lines instead of the main line.')]),
+ ('drilling','While you play: everything is in one bar',[
+  ('Score','Your points so far.'),
+  ('Lines','Switch to another line of this game.'),
+  ('Show','Plays the book’s move for you.'),
+  ('✕','Stops and goes back to the Train tab.'),
+  ('What happened','The opponent’s move, and under it whether yours was right, with the book’s comments.')]),
  ('drill','Drill the lines: for opening books',[
-  ('Lines','Which game or chapter to drill.'),('Side','The side you want to learn.'),('Start','The app plays the opponent and you answer with the book’s moves. Lines you miss come back more often.')])]),
+  ('Lines','Which game or chapter to drill.'),('Side','The side you want to learn.'),('Start','The app plays the opponent and you answer with the book’s moves. Lines you miss come back more often.'),
+  ('Choose a side line','Practise a single line.'),
+  ('Side lines from comments','The opponent also plays lines that are only mentioned in the book’s comments.'),
+  ('The other side answers by itself','Untick it if you want to tap Continue before each answer. It also counts for Guess the move.')])]),
 ('repertoire','Repertoire','Build your repertoire',"A repertoire is the set of openings you play. You collect it from your books, one line or one chapter at a time.",[
  ('add','After tapping + Repertoire in a book',[
   ('Which repertoire','Choose one you have, or start a new one for White or Black.'),
@@ -154,7 +190,7 @@ S=[
  'At the bottom of the library, <b>Find a position in the books on this device</b> searches all your books for a position you paste as FEN.']),
 ('backup','Backup and updates','Back up, connect and update',"These are at the very bottom of the library. Tap a heading to open it.",[
  ('library-more','Download all my books, and Connect your NAS',[
-  ('Save all as files','One .zip in your Downloads folder with your books, folders, repertoires and training. Do this now and then as a backup.'),
+  ('Save all as files','One .zip in your Downloads folder with your books, notes, folders, repertoires and training. Do this now and then as a backup.'),
   ('Open a saved .zip','Puts it all back, also on another phone.'),
   ('Address','Optional. Only if you run the Bookscan server at home. Its QR code fills this in for you.'),
   ('Token','The server’s password.'),
