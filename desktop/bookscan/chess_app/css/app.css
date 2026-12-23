@@ -147,16 +147,46 @@ figure .row{gap:6px}
 .figmap .ch{font-size:24px;min-width:2em;text-align:center;border:1px solid var(--line);border-radius:6px}
 
 @media (max-width:900px){
-  .hero{grid-template-columns:1fr;padding:24px 16px}
-  .heroBoard{max-width:300px}
-  #study{grid-template-columns:1fr;padding:8px}
-  .boardCol{position:sticky;top:60px;z-index:5;background:var(--bg);padding-bottom:6px}
-  .boardBox{max-width:min(100%,52vh);margin:0 auto}
-  .status,.alsoIn{display:none}
-  .engineOut .pv:nth-child(n+3){display:none}
-  .pane{max-height:none}
+  .hero{grid-template-columns:1fr;padding:16px}
+  .hero h1{font-size:26px;margin-bottom:12px}
+  .hero h1+p,#dropHint{display:none}
+  .heroBoard{display:none}
   .sideCol{min-height:0}
-  .secBar{top:0}
+}
+/* A phone or a small window: the page itself never scrolls while studying. The board keeps its place and
+   only the text under it (or, held sideways, beside it) moves. */
+@media (max-width:900px),(max-height:560px){
+  html:has(body.studying),body.studying{height:100%;overflow:hidden}
+  body.studying{display:flex;flex-direction:column}
+  .studying .top{position:static;flex:none;padding:2px 12px;gap:10px}
+  .studying .brand span{display:none}
+  .studying main{flex:1;min-height:0}
+  #study{height:100%;display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:6px 8px 0}
+  .boardCol{position:static;flex:none;gap:6px}
+  .boardRow{justify-content:center}
+  .controls{gap:5px;flex-wrap:nowrap}
+  .controls button{min-width:0;flex:1;padding:0 4px}
+  .controls .toggle{flex:1.6;padding:0 6px;margin-left:0}
+  .boardBox{flex:none;width:min(100%,43vh);width:min(100%,43dvh);max-width:none}
+  .status{font-size:14px;min-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .alsoIn{display:none}
+  .engineOut .pv:nth-child(n+2),.engineOut .meta,.studying #quality{display:none}
+  .sideCol{flex:1;min-height:0;border-radius:12px 12px 0 0;border-bottom:0}
+  .tabs{flex:none}
+  .tabs button{min-height:40px}
+  .pane{flex:1;min-height:0;max-height:none;overflow-y:auto;overscroll-behavior:contain}
+}
+@media (max-height:560px) and (orientation:landscape){
+  #study{flex-direction:row}
+  .boardCol{width:min(50%,calc(100vh - 130px))}
+  .controls .toggle{font-size:13px;padding:0 2px}
+  .boardRow{justify-content:flex-start}
+  .boardBox{width:100%;flex:1}
+  .status{display:none}
+}
+@media (pointer:coarse){
+  .booktext{line-height:1.8}
+  .booktext .mv{padding:4px 3px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
@@ -170,3 +200,16 @@ figure.doubt .mini{outline:2px dashed var(--warn);outline-offset:2px}
 .booktext .mv:not(.ml):not(.bad):not(.threat):not(.on){color:var(--accent)}
 .check{display:flex;gap:10px;align-items:center;margin-top:14px;min-height:44px;cursor:pointer}
 .check input{width:20px;height:20px;flex:none}
+
+/* PGN files on the NAS */
+.nasHead{justify-content:space-between}
+.nasHead h2{margin-bottom:6px}
+#nasFind{margin-bottom:10px}
+.nasFiles details{border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:var(--panel);overflow:hidden}
+.nasFiles summary{display:flex;justify-content:space-between;gap:10px;align-items:center;min-height:48px;padding:8px 14px;cursor:pointer;font-weight:600}
+.nasFiles summary::before{content:"▸";flex:none}.nasFiles details[open]>summary::before{content:"▾"}
+.nasFiles summary>:first-of-type{flex:1;overflow-wrap:anywhere}
+.nasFiles details>p{padding:0 14px}
+.nasFile{display:flex;justify-content:space-between;gap:12px;align-items:center;width:100%;min-height:48px;padding:8px 14px;border:0;border-top:1px solid var(--line);background:var(--bg);text-align:left;cursor:pointer}
+.nasFile:hover{background:var(--accentBg)}
+.nasFile>:first-child{overflow-wrap:anywhere}.nasFile>:last-child{white-space:nowrap}

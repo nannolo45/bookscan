@@ -542,6 +542,22 @@ def read_diagram():
     return jsonify(fen=fen, flipped=False, sideToMove=fen.split(" ")[1])
 
 
+@app.get("/api/pgns")
+@app.get("/api/pgns/file")
+def pgn_collection():
+    """The PGN folder of the server (NAS), if one is set: the list, or one file."""
+    s = settings()
+    file = request.path.endswith("/file")
+    if not s["server_url"] or not s["token"]:
+        return (jsonify(error="No server is set"), 404) if file else jsonify(server=False, folder=False, files=[])
+    query = "?" + request.query_string.decode() if request.query_string else ""
+    try:
+        data = Remote(s["server_url"], s["token"]).pgns(("/file" if file else "") + query)
+    except Exception as e:
+        return jsonify(error=str(e)[:200]), 502
+    return app.response_class(data, mimetype="application/x-chess-pgn" if file else "application/json")
+
+
 @app.post("/api/tidy")
 def tidy():
     """The board view's "Tidy the text with Claude": some comments of a PGN, laid out again."""

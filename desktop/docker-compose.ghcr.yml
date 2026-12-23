@@ -16,6 +16,9 @@ services:
       ANTHROPIC_API_KEY: ""       # optional: lets Claude read the words (more accurate, small cost per page)
     volumes:
       - ./data:/data
+      # Your chess PGNs: put the NAS folder that holds them before the colon, and remove the "#".
+      # Subfolders are included. The folder is only read. They appear in the app under "Chess board".
+      # - /volume1/Chess:/pgn:ro
     deploy:
       resources:
         limits:

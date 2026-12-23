@@ -113,6 +113,10 @@ Claude reader; free OCR can't read piece symbols or diagrams. Then Bookscan also
 * writes `digital/lesson.json`, which **Study on a board** opens: click any move, analyse with Stockfish,
   train the book's exercises and lines, and export the games as PGN.
 
+**From your NAS** in the board's library lists every PGN in one folder of the NAS, subfolders included. Give the
+folder to the server as a volume in `docker-compose.yml` (`- /volume1/Chess:/pgn:ro`) and recreate the container.
+New files show up by themselves; a file you opened stays on the device, so it also opens without the NAS.
+
 Side lines written inside a PGN's comments are clickable too, and exported online courses get their chapters,
 headings and paragraphs back. **Let Claude tidy the text** goes further: Claude restores the layout of the comments
 (it needs a Claude reader; the moves and words are checked to be unchanged, and the answers are kept in

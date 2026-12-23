@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -32,6 +33,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 
@@ -43,14 +45,19 @@ import java.io.IOException
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun BoardScreen(book: Book?, tidy: (suspend (String) -> String)?, onClose: () -> Unit) {
+fun BoardScreen(book: Book?, tidy: (suspend (String) -> String)?, pgns: ((String) -> ByteArray)?, onClose: () -> Unit) {
     val dark = LocalPalette.current.paper.luminance() < 0.5f
     var pick by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         pick?.onReceiveValue(uris.toTypedArray()); pick = null
     }
     val scope = rememberCoroutineScope()
-    BackHandler { onClose() }
+    var page by remember { mutableStateOf<WebView?>(null) }
+    // From a game back to the library first, then out of the board
+    BackHandler {
+        val p = page
+        if (p == null) onClose() else p.evaluateJavascript("!!(window.bookscanBack && bookscanBack())") { if (it != "true") onClose() }
+    }
     AndroidView(
         modifier = Modifier.fillMaxSize().systemBarsPadding(),
         factory = { ctx ->
@@ -59,12 +66,18 @@ fun BoardScreen(book: Book?, tidy: (suspend (String) -> String)?, onClose: () ->
                 .addPathHandler("/book/", WebViewAssetLoader.InternalStoragePathHandler(ctx, File(ctx.filesDir, "books")))
                 .build()
             WebView(ctx).apply {
+                page = this
+                // Without this the view counts as "as high as its content", and the page is told its window has
+                // no height: the board, sized to the window, then can't stay in view.
+                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 addJavascriptInterface(BoardHost(ctx, this, scope, tidy), "BookscanHost")
                 webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                        loader.shouldInterceptRequest(request.url)
+                        if (request.url.host == WebViewAssetLoader.DEFAULT_DOMAIN && request.url.path?.startsWith("/api/pgns") == true)
+                            fromServer(request.url, pgns)
+                        else loader.shouldInterceptRequest(request.url)
                     // The page only ever shows its own files.
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                         request.url.host != WebViewAssetLoader.DEFAULT_DOMAIN
@@ -89,8 +102,22 @@ fun BoardScreen(book: Book?, tidy: (suspend (String) -> String)?, onClose: () ->
                     .build().toString())
             }
         },
-        onRelease = { it.destroy() },
+        onRelease = { page = null; it.destroy() },
     )
+}
+
+/** Answers the page's requests for the PGN folder on the server. Runs on a WebView background thread. */
+private fun fromServer(url: Uri, pgns: ((String) -> ByteArray)?): WebResourceResponse {
+    fun answer(code: Int, reason: String, type: String, body: ByteArray) =
+        WebResourceResponse(type, "utf-8", code, reason, mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(body))
+    if (pgns == null) return answer(200, "OK", "application/json", """{"server":false,"folder":false,"files":[]}""".toByteArray())
+    return try {
+        val body = pgns(url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: ""))
+        answer(200, "OK", if (url.path == "/api/pgns") "application/json" else "application/octet-stream", body)
+    } catch (e: Exception) {
+        val why = "Could not get it from your server: ${e.message ?: "no answer"}"
+        answer(502, "Bad Gateway", "application/json", JSONObject().put("error", why).toString().toByteArray())
+    }
 }
 
 /** Called by the page (js/host.js). */

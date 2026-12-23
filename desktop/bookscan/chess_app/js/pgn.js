@@ -1,7 +1,7 @@
 // PGN files -> the same games and clickable text as a book.
 // A PGN says exactly which move belongs to which line, so nothing is guessed here (compare parser.js).
 import { Chess } from '../lib/chess.js';
-import { START, mkNode, newGame, startIds, indexBook, mainline, pathTo, tokenize, legalCount, NAG_TEXT } from './parser.js';
+import { START, mkNode, newGame, startIds, indexBook, mainline, pathTo, tokenize, legalCount, tryMove, NAG_TEXT } from './parser.js';
 import { layoutComment, commentKey, sameLength, fixEncoding } from './comments.js';
 
 export const MAX_GAMES = 1000;      // a file with a whole database would take minutes to open
@@ -206,7 +206,7 @@ export function readPgn(text, title = '', { tidy = {}, collect = false } = {}) {
       if (!san) { if (!lost && NAGS[mark] && n.parent) n.nags.push(NAGS[mark]); continue; }
       let mv = null;
       if (!lost && NULL.test(san)) { const fen = pass(n.fen); if (fen) mv = { san: '--', fen }; }
-      else if (!lost) { const c = new Chess(n.fen); try { mv = c.move(san); } catch { } if (mv) mv.fen = c.fen(); }
+      else if (!lost) mv = tryMove(n.fen, san);
       if (!mv) {
         if (!lost) book.unlinked++;
         lost = true;                                            // the rest of this line can't be placed
