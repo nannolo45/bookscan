@@ -36,14 +36,15 @@ def _scan(base: Path) -> list[dict]:
                 path.encode()  # a name that isn't valid text can't be asked for later
             except (OSError, UnicodeError):
                 continue
-            files.append({"path": path, "size": st.st_size, "changed": int(st.st_mtime)})
+            files.append({"path": path, "size": st.st_size, "changed": int(st.st_mtime),
+                          "added": int(st.st_ctime)})  # when it was put there, also if the copy kept an older date
             if len(files) >= MAX_FILES:
                 return files
     return files
 
 
 def collection(fresh: bool = False) -> dict:
-    """{"folder": is there one, "files": [{path, size, changed}]}. Looked up again after a minute, or when asked."""
+    """{"folder": is there one, "files": [{path, size, changed, added}]}. Looked up again after a minute, or when asked."""
     base = root()
     if not base:
         return {"folder": False, "files": []}

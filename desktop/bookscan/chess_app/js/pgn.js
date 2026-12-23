@@ -44,8 +44,15 @@ export function splitPgn(text) {
 }
 
 const known = v => v && !/^[?.\s-]*$/.test(v);
+// A book saved as PGN, a title in each game's White: "Position 1.1 - ?". Long ones run on in Black.
+const isPages = all => all.length > 3 && new Set(all.map(x => x.tags.Event)).size === 1 && all.filter(x => known(x.tags.White) && !known(x.tags.Black)).length > all.length / 2;
+function pageTitle(tags, i) {
+  const { White: a, Black: b } = tags;
+  if (!known(a)) return known(b) ? b : `Page ${i + 1}`;
+  return !known(b) ? a : /^\p{Ll}/u.test(b) ? `${a} ${b}` : `${a} - ${b}`;
+}
 function titleOf(tags, i) {
-  const players = known(tags.White) || known(tags.Black) ? `${known(tags.White) ? tags.White : '?'} - ${known(tags.Black) ? tags.Black : '?'}` : '';
+  const players = known(tags.White) || known(tags.Black) ? `${known(tags.White) ? tags.White : '?'} - ${known(tags.Black) ? tags.Black : '?'}`.replace(/ - \?$/, '') : '';
   const year = (tags.Date || '').match(/^\d{4}/)?.[0];
   const where = [known(tags.Event) && tags.Event, year].filter(Boolean).join(' ');
   return [players, where].filter(Boolean).join(', ') || `Game ${i + 1}`;
@@ -122,7 +129,7 @@ const isCourse = all => all.length > 3 && all.filter(x => (x.tags.Result || '*')
 // tidy: { [commentKey(comment)]: text rewritten by Claude }. collect: also return the comments, for tidying.
 export function readPgn(text, title = '', { tidy = {}, collect = false } = {}) {
   startIds();
-  const all = splitPgn(text), course = isCourse(all), comments = [];
+  const all = splitPgn(text), course = isCourse(all), pages = !course && isPages(all), comments = [];
   const blocks = [], later = [];      // later: comments whose moves are placed once every game is there
   const book = { games: [], links: [], unlinked: 0, linked: 0, chapters: [], course };
   const block = ({ links = [], ...b }) => { blocks.push({ bold: [], ...b }); book.links.push(links); return blocks.length - 1; };
@@ -131,12 +138,13 @@ export function readPgn(text, title = '', { tidy = {}, collect = false } = {}) {
   all.slice(0, MAX_GAMES).forEach(({ tags, moves }, i) => {
     let start = START;
     if (tags.FEN) { try { start = new Chess(tags.FEN).fen(); } catch { start = null; } }
-    const name = course ? tags.Black : titleOf(tags, i);
+    const name = course ? tags.Black : pages ? pageTitle(tags, i) : titleOf(tags, i);
     if (course && tags.White !== chapter) { chapter = tags.White; book.chapters.push({ title: chapter, block: block({ t: 'h1', text: chapter }) }); }
     const head = course && name === chapter ? blocks.length - 1 : block({ t: course ? 'h3' : 'h2', text: name });
     if (!course) book.chapters.push({ title: name, block: head });
     if (!start) { book.unlinked++; block({ t: 'p', text: 'The start position of this game is not valid, so it can\'t be shown.' }); return; }
     const g = newGame(book, start, name, course ? chapter : title || name, { tags });
+    g.head = head;
     if (start !== START) g.fromDiagram = block({ t: 'diagram', text: 'Start position', fen: start, links: [{ s: 0, e: 0, g: g.id, n: g.root.id, diagram: true }] });
 
     let n = g.root, lead = '', lost = false;      // lead: a comment before the first move of a line
@@ -154,7 +162,7 @@ export function readPgn(text, title = '', { tidy = {}, collect = false } = {}) {
     g.byRef = [];
     if (moves.every(t => t.k !== 'move' || NULL.test(t.v))) moves = moves.filter(t => t.k === 'text');   // a page of text only: "1. -- *"
     for (const t of moves) {
-      if (t.k === 'end') { g.result = t.v; if (!course || t.v !== '*') out += ` ${t.v}`; break; }
+      if (t.k === 'end') { g.result = t.v; if (t.v !== '*') out += ` ${t.v}`; break; }
       if (t.k === '(') {
         if (!stack.length) flush();
         stack.push({ n, lost }); out += out && !out.endsWith(' ') ? ' (' : '(';

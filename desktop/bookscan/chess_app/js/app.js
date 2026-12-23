@@ -12,7 +12,8 @@ import { openLesson, moveProgress } from './lesson.js';
 import { commentKey } from './comments.js';
 import { readPgn, decodePgn, looksLikePgn, MAX_GAMES } from './pgn.js';
 import { batches, tidyBatches } from './tidy.js';
-import { listFiles, readFile, byFolder, titleOf as fileTitle, isSame, MAX_SIZE } from './collection.js';
+import { listFiles, readFile, titleOf as fileTitle, isSame, MAX_SIZE } from './collection.js';
+import { FIELDS, ALL, checkShelf, allBooks, arrange, dayName, nasId } from './shelf.js';
 
 {
 const $ = s => document.querySelector(s);
@@ -78,38 +79,168 @@ const hero = Chessground($('#heroBoard'), { viewOnly: true, coordinates: false, 
 new ResizeObserver(() => hero.redrawAll()).observe($('#heroBoard'));
 
 // ---------- library ----------
-async function renderLibrary() {
-  const list = (await store.list().catch(() => [])) || [];
-  list.sort((a, b) => (b.opened || b.added) - (a.opened || a.added));
-  const el = $('#books');
-  if (!list.length) { el.innerHTML = '<div class="empty">No books yet. Open a PGN, EPUB or PDF above, or try the sample lesson.</div>'; return; }
-  el.innerHTML = list.map(b => `<div class="book" data-id="${esc(b.id)}">
-    <h3>${esc(b.title)}</h3>
-    <div class="muted small">${esc(b.author || '')} ${b.kind ? '· ' + esc(b.kind.toUpperCase()) : ''}</div>
-    <div class="stats"><span><b>${b.stats?.games ?? '–'}</b> games</span><span><b>${b.stats?.moves ?? '–'}</b> moves</span><span><b>${b.stats?.ex ?? '–'}</b> exercises</span>${b.stats?.unlinked ? `<span>${b.stats.unlinked} unplaced</span>` : ''}</div>
-    <div class="row"><button class="btn primary" data-open="${esc(b.id)}" type="button">Open</button><button class="btn" data-del="${esc(b.id)}" type="button">Remove</button></div>
-  </div>`).join('');
+let shelf = checkShelf(ls.get('shelf', null)), nasFiles = ls.get('nasFiles', null) || [], nasAsked = 0, nasThere = false;
+let items = [], shown = [], limit = 0, picked = null;      // picked: the ids ticked while choosing several books
+const saveShelf = () => ls.set('shelf', shelf);
+const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const kb = n => n < 1e6 ? Math.max(1, Math.round(n / 1000)) + ' KB' : (n / 1e6).toFixed(1) + ' MB';
+const PIECES = [[/endgame|ending|endspiel|finale?s?\b/i, 'king'], [/tactic|combination|mate|puzzle|attack|taktik|tattic/i, 'queen'], [/strateg|positional|pawn structure|middlegame/i, 'bishop'],
+  [/opening|repertoire|gambit|defen[cs]e|sicilian|indian|french|caro|english|italian|spanish|lopez/i, 'pawn']];
+function cover(title) {
+  let h = 0; for (const c of title) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `<span class="cover cg-wrap" style="--h:${h % 360}" aria-hidden="true"><piece class="${PIECES.find(([re]) => re.test(title))?.[1] || ['knight', 'rook'][h % 2]} white"></piece></span>`;
 }
-$('#books').addEventListener('click', async e => {
-  const o = e.target.closest('[data-open]'); if (o) { openStored(o.dataset.open); return; }
-  const d = e.target.closest('[data-del]');
-  if (d) {
-    if (d.dataset.confirm) { await store.del(d.dataset.del); toast('Removed from this browser'); renderLibrary(); }
-    else { d.dataset.confirm = '1'; d.textContent = 'Tap again to remove'; setTimeout(() => { if (d.isConnected) { delete d.dataset.confirm; d.textContent = 'Remove'; } }, 3000); }
-  }
+const PAGE = 120;
+async function renderLibrary() {
+  items = allBooks((await store.list().catch(() => [])) || [], nasFiles);
+  $('#shelf').hidden = !items.length && !nasThere;
+  $('#add').hidden = items.length > 0 && $('#addBtn').getAttribute('aria-expanded') !== 'true';
+  const last = items.filter(x => x.opened).sort((a, b) => b.opened - a.opened)[0];
+  $('#resume').hidden = !last;
+  if (last) { $('#resume').dataset.id = last.id; $('#resume').innerHTML = `${cover(last.title)}<span class="bookText"><small>Carry on with</small><b>${esc(last.title)}</b><small>${esc(ls.get('pos:' + last.id, null)?.title || '')}</small></span><span class="go" aria-hidden="true">›</span>`; }
+  renderShelf();
+}
+const sortText = v => v.sort.map(([f]) => FIELDS[f].name).join(', then ') || 'Title';
+function renderShelf(more) {
+  const v = shelf.now, find = $('#find').value, count = id => items.filter(x => (shelf.in[x.id] || []).includes(id)).length;
+  const chip = (kind, id, name, on, n = '') => `<button type="button" class="chipBtn" data-${kind}="${esc(id)}" aria-pressed="${!!on}">${esc(name)}${n === '' ? '' : ` <span>${n}</span>`}</button>`;
+  $('#chips').innerHTML = chip('folder', '', 'All books', !v.folder && !v.id, items.length)
+    + shelf.folders.map(f => chip('folder', f.id, f.name, !v.id && v.folder === f.id, count(f.id))).join('')
+    + shelf.views.map(w => chip('view', w.id, '★ ' + w.name, v.id === w.id)).join('')
+    + '<button type="button" class="chipBtn new" data-new>+ New folder</button>';
+  const on = $('#chips [aria-pressed=true]'); if (on && !more) $('#chips').scrollLeft = on.offsetLeft - $('#chips').offsetLeft - 60;
+  $('#sortBtn').textContent = 'Sort: ' + sortText(v) + (v.type || v.state ? ' · filtered' : '');
+  $('#editBtn').hidden = !v.folder && !v.id; $('#editBtn').textContent = v.id ? 'Edit view' : 'Edit folder';
+  if (!more) limit = PAGE;
+  const groups = arrange(items, v, shelf, find);
+  shown = groups.flatMap(g => g[1]);
+  let left = limit;
+  $('#books').innerHTML = groups.map(([h, l]) => {
+    const part = l.slice(0, Math.max(0, left)); left -= part.length;
+    return part.length ? `${h ? `<h3 class="shelfGroup">${esc(h)} <span>${l.length}</span></h3>` : ''}<div class="books">${part.map(x => bookRow(x, v)).join('')}</div>` : '';
+  }).join('') || `<div class="empty">${find ? 'Nothing found.' : v.folder && !v.id ? 'This folder is empty. Go to All books, tap Select, tick the books you want and put them in here.' : items.length ? 'No books match this view.' : 'No books yet.'}</div>`;
+  $('#pickBtn').setAttribute('aria-pressed', String(!!picked)); $('#pickBtn').textContent = picked ? 'Done' : 'Select';
+  $('#pickBar').hidden = !picked;
+  if (picked) { $('#pickNum').textContent = `${picked.size} selected`; $('#pickFile').disabled = !picked.size; }
+}
+function bookRow(x, v) {
+  const main = v.sort[0]?.[0], facts = [x.type];
+  if (x.author) facts.push(x.author);
+  if (main === 'opened' ? x.opened : x.added) facts.push(main === 'opened' ? 'opened ' + dayName(x.opened).replace(/^[TY]/, c => c.toLowerCase()) : 'added ' + dayName(x.added).replace(/^[TY]/, c => c.toLowerCase()));
+  if (main === 'size' && x.size) facts.push(kb(x.size));
+  if (main === 'place' && x.place && !v.headings) facts.push(x.place);
+  const state = x.book && x.file && !isSame(x.book, x.file) ? 'Changed on the NAS' : '';
+  return `<div class="book${picked?.has(x.id) ? ' picked' : ''}" data-id="${esc(x.id)}">
+    <button type="button" class="bookOpen" ${picked ? `aria-pressed="${picked.has(x.id)}"` : ''}>${cover(x.title)}<span class="bookText"><b>${esc(x.title)}</b><small>${esc(facts.join(' · '))}</small>${state ? `<small class="warn">${state}</small>` : ''}</span></button>
+    ${picked ? `<span class="tick" aria-hidden="true">${picked.has(x.id) ? '✓' : ''}</span>` : '<button type="button" class="bookMenu" aria-label="Folders and more">⋮</button>'}</div>`;
+}
+const openItem = x => { if (x) x.file ? openNas(x.file) : openStored(x.id); };
+$('#books').addEventListener('click', e => {
+  const el = e.target.closest('.book'), x = el && items.find(b => b.id === el.dataset.id); if (!x) return;
+  if (picked) { if (!picked.delete(x.id)) picked.add(x.id); renderShelf(true); }
+  else if (e.target.closest('.bookMenu')) bookMenu([x]);
+  else openItem(x);
 });
+$('#resume').onclick = () => openItem(items.find(x => x.id === $('#resume').dataset.id));
+new IntersectionObserver(l => { if (l.some(x => x.isIntersecting) && shown.length > limit) { limit += PAGE; renderShelf(true); } }, { rootMargin: '600px' }).observe($('#booksEnd'));
+$('#find').addEventListener('input', () => { clearTimeout(renderShelf.wait); renderShelf.wait = setTimeout(renderShelf, 150); });
+$('#addBtn').onclick = () => { const on = $('#addBtn').getAttribute('aria-expanded') !== 'true'; $('#addBtn').setAttribute('aria-expanded', String(on)); $('#add').hidden = !on; if (on) scrollTo({ top: 0 }); };
+$('#chips').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if ('new' in b.dataset) return nameDialog('New folder', '', name => { shelf.now = { ...shelf.now, id: undefined, folder: addFolder(name) }; });
+  if (b.dataset.view) shelf.now = structuredClone(shelf.views.find(w => w.id === b.dataset.view));
+  else { const { id, name, ...now } = shelf.now; shelf.now = id ? { ...ALL, folder: b.dataset.folder } : { ...now, folder: b.dataset.folder }; }
+  saveShelf(); renderShelf();
+});
+function addFolder(name) {
+  const old = shelf.folders.find(f => f.name.toLowerCase() === name.toLowerCase()); if (old) return old.id;
+  const f = { id: newId('f'), name }; shelf.folders.push(f); return f.id;
+}
+function nameDialog(title, value, done, extra = '') {
+  openDialog(`<h2>${esc(title)}</h2><form id="nameForm"><input id="nameIn" type="text" maxlength="60" value="${esc(value)}" placeholder="Name" aria-label="Name"><div class="row"><button class="btn primary" type="submit">Save</button>${extra}<button class="btn" data-close type="button">Cancel</button></div></form>`);
+  $('#nameForm').onsubmit = e => { e.preventDefault(); const n = $('#nameIn').value.trim(); if (!n) return; closeDialog(); done(n); saveShelf(); renderShelf(); };
+}
+$('#editBtn').onclick = () => {
+  const v = shelf.now, view = !!v.id, id = v.id || v.folder, list = view ? shelf.views : shelf.folders, it = list.find(x => x.id === id); if (!it) return;
+  nameDialog(view ? 'Edit view' : 'Edit folder', it.name, n => { it.name = n; if (view) v.name = n; }, `<button id="delIt" class="btn" type="button">Delete ${view ? 'view' : 'folder'}</button>`);
+  $('#delIt').onclick = () => {
+    list.splice(list.indexOf(it), 1);
+    if (!view) { for (const k of Object.keys(shelf.in)) { shelf.in[k] = shelf.in[k].filter(f => f !== id); if (!shelf.in[k].length) delete shelf.in[k]; } for (const w of shelf.views) if (w.folder === id) w.folder = ''; }
+    shelf.now = { ...ALL }; saveShelf(); closeDialog(); renderShelf(); toast(view ? 'View deleted' : 'Folder deleted. Its books are still in All books.');
+  };
+};
+// Which folders one or more books are in, and for one book what else can be done with it
+function bookMenu(list) {
+  const one = list.length === 1 && !picked ? list[0] : null, inAll = id => list.every(x => (shelf.in[x.id] || []).includes(id));
+  openDialog(`<h2>${one ? esc(one.title) : `${list.length} book${list.length === 1 ? '' : 's'}`}</h2>
+    ${one ? `<p class="muted small">${esc([one.type, one.book?.stats && `${one.book.stats.games} games, ${one.book.stats.moves} moves`, one.size && kb(one.size), one.file ? 'NAS: ' + one.file.path : 'On this device'].filter(Boolean).join(' · '))}</p>` : ''}
+    <form id="inForm"><b>Folders</b>${shelf.folders.map(f => `<label class="check"><input type="checkbox" value="${esc(f.id)}" ${inAll(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('')}
+    <input id="inNew" type="text" maxlength="60" placeholder="New folder" aria-label="New folder">
+    <div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" data-close type="button">Cancel</button>${one?.book ? `<button id="delBook" class="btn" type="button">${one.file ? 'Remove the copy on this device' : 'Remove'}</button>` : ''}</div></form>`, { focus: false });
+  $('#inForm').onsubmit = e => {
+    e.preventDefault();
+    const boxes = [...document.querySelectorAll('#inForm input[type=checkbox]')], name = $('#inNew').value.trim();
+    const changed = boxes.filter(b => b.checked !== b.defaultChecked).map(b => [b.value, b.checked]);
+    if (name) changed.push([addFolder(name), true]);
+    for (const x of list) {
+      const s = new Set(shelf.in[x.id]); for (const [id, on] of changed) if (on) s.add(id); else s.delete(id);
+      if (s.size) shelf.in[x.id] = [...s]; else delete shelf.in[x.id];
+    }
+    picked = null; saveShelf(); closeDialog(); renderShelf(true);
+  };
+  if ($('#delBook')) $('#delBook').onclick = async e => {
+    if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = 'Tap again: training progress is lost too'; return; }
+    await store.del(one.id); if (!one.file) { delete shelf.in[one.id]; saveShelf(); }
+    closeDialog(); toast('Removed from this device'); renderLibrary();
+  };
+}
+$('#pickBtn').onclick = () => { picked = picked ? null : new Set(); renderShelf(true); };
+$('#pickAll').onclick = () => { picked = new Set(shown.map(x => x.id)); renderShelf(true); };
+$('#pickFile').onclick = () => bookMenu(items.filter(x => picked.has(x.id)));
+// The order: any number of steps, the first one counts most. With a filter it can be kept as a view.
+$('#sortBtn').onclick = () => {
+  const d = structuredClone(shelf.now); if (!d.sort.length) d.sort = [['title', 1]];
+  const types = [...new Set(items.map(x => x.type))].sort();
+  const option = (v, t, on) => `<option value="${esc(v)}" ${on ? 'selected' : ''}>${esc(t)}</option>`;
+  const draw = () => {
+    openDialog(`<h2>Sort and filter</h2><div class="steps">${d.sort.map(([f, dir], i) => `<div class="sortStep" data-i="${i}"><span class="muted">${i ? 'then by' : 'First by'}</span>
+      <select data-field aria-label="Sort by">${Object.entries(FIELDS).filter(([k]) => k === f || !d.sort.some(s => s[0] === k)).map(([k, F]) => option(k, F.name, k === f)).join('')}</select>
+      <button type="button" class="ghost" data-dir>${FIELDS[f].ways[dir === FIELDS[f].dir ? 0 : 1]}</button>
+      <button type="button" class="ghost" data-up aria-label="Move up" ${i ? '' : 'disabled'}>↑</button><button type="button" class="ghost" data-drop aria-label="Remove" ${d.sort.length > 1 ? '' : 'disabled'}>✕</button></div>`).join('')}</div>
+      ${d.sort.length < Object.keys(FIELDS).length ? '<div class="row"><button id="sMore" class="btn" type="button">+ Then by…</button></div>' : ''}
+      <label class="check"><input id="sHead" type="checkbox" ${d.headings ? 'checked' : ''}> Show headings for the first one</label>
+      <div class="row filters"><label>Show <select id="sState">${option('', 'all books', !d.state) + option('opened', 'opened books', d.state === 'opened') + option('new', 'books not opened yet', d.state === 'new')}</select></label>
+      ${types.length > 1 || d.type ? `<label>Type <select id="sType">${option('', 'any', !d.type) + [...new Set([...types, d.type])].filter(Boolean).map(t => option(t, t, t === d.type)).join('')}</select></label>` : ''}</div>
+      <div class="row"><button id="sOk" class="btn primary" type="button">${d.id ? 'Save view' : 'Apply'}</button><button id="sView" class="btn" type="button">Save as a new view</button><button class="btn" data-close type="button">Cancel</button></div>`, { focus: false });
+    $('#sHead').onchange = e => { d.headings = e.target.checked; };
+    $('#sState').onchange = e => { d.state = e.target.value; };
+    if ($('#sType')) $('#sType').onchange = e => { d.type = e.target.value; };
+    if ($('#sMore')) $('#sMore').onclick = () => { const k = Object.keys(FIELDS).find(f => !d.sort.some(s => s[0] === f)); d.sort.push([k, FIELDS[k].dir]); draw(); };
+    for (const el of document.querySelectorAll('.sortStep')) {
+      const i = +el.dataset.i;
+      el.querySelector('[data-field]').onchange = e => { d.sort[i] = [e.target.value, FIELDS[e.target.value].dir]; draw(); };
+      el.querySelector('[data-dir]').onclick = () => { d.sort[i][1] *= -1; draw(); };
+      el.querySelector('[data-up]').onclick = () => { d.sort.splice(i - 1, 0, ...d.sort.splice(i, 1)); draw(); };
+      el.querySelector('[data-drop]').onclick = () => { d.sort.splice(i, 1); draw(); };
+    }
+    $('#sOk').onclick = () => { shelf.now = d; if (d.id) shelf.views = shelf.views.map(w => w.id === d.id ? structuredClone(d) : w); saveShelf(); closeDialog(); renderShelf(); };
+    $('#sView').onclick = () => nameDialog('Name this view', '', name => { shelf.now = { ...d, id: newId('v'), name }; shelf.views.push(structuredClone(shelf.now)); });
+  };
+  draw();
+};
 
 function showView(v) {
   document.body.classList.toggle('studying', v === 'study');
   $('#library').hidden = v !== 'library'; $('#study').hidden = v !== 'study';
   $('#settingsBtn').hidden = v !== 'study';
-  if (v === 'library') { $('#bookTitle').textContent = ''; if (engine) engine.stop(); renderLibrary(); showNas(); }
+  if (v === 'library') { picked = null; $('#bookTitle').textContent = ''; if (engine) engine.stop(); renderLibrary(); showNas(); }
   ls.set('view', v);
 }
 $('#homeBtn').onclick = () => showView('library');
 // The phone's Back button: true if there was something to go back from in here
 self.bookscanBack = () => {
   if (!$('#overlay').hidden) { if ($('#overlay').dataset.closable) closeDialog(); return true; }
+  if (picked) { picked = null; renderShelf(true); return true; }
   if ($('#study').hidden || new URLSearchParams(location.search).get('lesson')) return false;
   showView('library'); return true;
 };
@@ -183,44 +314,24 @@ async function tidyBook(rec) {
   if (failed) toast('Claude could not tidy all of the text: ' + (failed.message || failed) + ' You can carry on from the book\'s Settings.', 9000);
 }
 // ---------- the PGN folder on the NAS ----------
-let nasFiles = [], nasAsked = 0;
 async function showNas(fresh) {
   if (!platform.inBookscan) return;
-  const ask = ++nasAsked, info = $('#nasInfo'), kept = ls.get('nasFiles', null);
-  if (!nasFiles.length && kept) { nasFiles = kept; $('#nas').hidden = false; await renderNas(); }
-  info.textContent = nasFiles.length ? '' : 'Looking for PGN files…';
-  $('#nasRefresh').disabled = true;
+  const ask = ++nasAsked, info = $('#shelfInfo');
+  const say = (text, again) => { info.textContent = text + ' '; if (again) { const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = 'Look again'; b.onclick = () => showNas(true); info.append(b); } };
+  say(nasFiles.length && !fresh ? '' : 'Looking for PGN files on your NAS…');
   try {
     const got = await listFiles(fresh); if (ask !== nasAsked) return;
-    $('#nas').hidden = !got.server;
     nasFiles = got.files; ls.set('nasFiles', got.files.length ? got.files : null);
-    info.textContent = !got.folder ? 'No PGN folder is set up yet. In the NAS\'s docker-compose.yml add your folder under "volumes", for example "- /volume1/Chess:/pgn:ro", and recreate the container.'
-      : nasFiles.length ? `${nasFiles.length} PGN file${nasFiles.length === 1 ? '' : 's'}` : 'There are no PGN files in the folder yet.';
+    if (!got.server) say('');
+    else if (!got.folder) say('To see the PGN files of a folder on your NAS here, add it to the NAS\'s docker-compose.yml under "volumes", for example "- /volume1/Chess:/pgn:ro", and recreate the container.');
+    else say(nasFiles.length ? `${nasFiles.length} from your NAS.` : 'There are no PGN files in the folder on your NAS yet.', true);
+    nasThere = got.server;
   } catch (err) {
     if (ask !== nasAsked) return;
-    $('#nas').hidden = false;
-    info.textContent = err.message + (nasFiles.length ? ' Files you opened before still open.' : '');
+    say(err.message + (nasFiles.length ? ' Books you opened before still open.' : ''), true);
   }
-  $('#nasRefresh').disabled = false;
-  await renderNas();
+  await renderLibrary();
 }
-const nasId = path => 'nas-' + commentKey(path);
-const nasOpen = new Set();      // folders that are unfolded
-async function renderNas() {
-  const find = $('#nasFind').value.trim(), groups = byFolder(nasFiles, find);
-  const have = new Map(((await store.list().catch(() => [])) || []).map(b => [b.id, b]));
-  $('#nasFind').hidden = nasFiles.length < 8 && !find;
-  const size = n => n < 1e6 ? Math.max(1, Math.round(n / 1000)) + ' KB' : (n / 1e6).toFixed(1) + ' MB';
-  $('#nasFiles').innerHTML = groups.map(([dir, files]) => `<details data-dir="${esc(dir)}" ${find || groups.length === 1 || nasOpen.has(dir) ? 'open' : ''}>
-    <summary><span>${esc(dir.replace(/\//g, ' › ') || 'Main folder')}</span><span class="muted small">${files.length}</span></summary>
-    ${files.slice(0, 500).map(f => { const b = have.get(nasId(f.path)); return `<button type="button" class="nasFile" data-path="${esc(f.path)}"><span>${esc(fileTitle(f.path))}</span><span class="muted small">${b ? (isSame(b, f) ? 'On this device' : 'Changed') : size(f.size)}</span></button>`; }).join('')}
-    ${files.length > 500 ? '<p class="muted small">Only the first 500 are shown. Search to find the others.</p>' : ''}</details>`).join('')
-    || (find ? '<p class="muted">Nothing found.</p>' : '');
-}
-$('#nasFiles').addEventListener('toggle', e => { const d = e.target.dataset?.dir; if (d === undefined || $('#nasFind').value.trim()) return; if (e.target.open) nasOpen.add(d); else nasOpen.delete(d); }, true);
-$('#nasFind').addEventListener('input', () => { clearTimeout(renderNas.wait); renderNas.wait = setTimeout(renderNas, 150); });
-$('#nasRefresh').onclick = () => showNas(true);
-$('#nasFiles').addEventListener('click', e => { const b = e.target.closest('[data-path]'); if (b) openNas(nasFiles.find(f => f.path === b.dataset.path)); });
 async function openNas(file) {
   if (!file) return;
   const id = nasId(file.path), name = fileTitle(file.path), old = await store.get(id).catch(() => null);
@@ -277,7 +388,7 @@ addEventListener('drop', async e => { e.preventDefault(); dragN = 0; document.bo
 $('#exportLib').onclick = async () => {
   const prog = progressDialog('Exporting your library');
   try {
-    const blob = await exportLibrary(prog);
+    const blob = await exportLibrary(prog, shelf);
     closeDialog();
     await platform.save(`chess-book-lessons-${new Date().toLocaleDateString('sv')}.zip`, blob, 'application/zip');
   } catch (err) { closeDialog(); toast('Export not saved' + (err?.message ? ': ' + err.message : '')); }
@@ -285,7 +396,7 @@ $('#exportLib').onclick = async () => {
 $('#importLib').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   const prog = progressDialog('Importing a library');
-  try { const n = await importLibrary(f, prog); closeDialog(); toast(`${n} book${n === 1 ? '' : 's'} imported`); renderLibrary(); }
+  try { const { books: n, shelf: joined } = await importLibrary(f, prog, shelf); shelf = checkShelf(joined); saveShelf(); closeDialog(); toast(`${n} book${n === 1 ? '' : 's'} imported`); renderLibrary(); }
   catch (err) { closeDialog(); toast('Import failed: ' + (err?.message || err), 5000); }
 });
 $('#sampleBtn').onclick = () => openSample();
@@ -313,9 +424,9 @@ $('#pasteBtn').onclick = () => {
 };
 
 // ---------- dialogs ----------
-function openDialog(html, { closable = true } = {}) {
+function openDialog(html, { closable = true, focus = true } = {}) {
   $('#dialog').innerHTML = html; $('#overlay').hidden = false; $('#overlay').dataset.closable = closable ? '1' : '';
-  const f = $('#dialog').querySelector('input,textarea,button'); f?.focus();
+  if (focus) $('#dialog').querySelector('input,textarea,button')?.focus(); else $('#dialog').focus();
 }
 function closeDialog() { $('#overlay').hidden = true; $('#dialog').innerHTML = ''; }
 $('#overlay').addEventListener('click', e => { if (e.target.closest('[data-close]') || (e.target.id === 'overlay' && $('#overlay').dataset.closable)) closeDialog(); });
@@ -341,8 +452,6 @@ async function openBook(id, rec, P) {
   $('#bookTitle').textContent = rec.title;
   $('#pageBtn').hidden = rec.kind !== 'pdf' && !rec.pages;
   showView('study');
-  $('#secSel').innerHTML = S.sections.map((s, i) => `<option value="${i}">${esc(s.title)}</option>`).join('');
-  fillGames();
   const st = S.P; $('#quality').textContent = `${st.games.length} games · ${st.linked} moves${st.unlinked ? ` · ${st.unlinked} unplaced` : ''}`;
   $('#quality').title = st.unlinked ? 'Unplaced moves are underlined with dots. They usually follow a diagram the app could not read: set its position to place them.' : '';
   const last = ls.get('pos:' + rec.id, null);
@@ -356,13 +465,32 @@ async function openBook(id, rec, P) {
   ls.set('lastBook', rec.id);
 }
 
-// the games of a course are listed under their chapters
-function fillGames() {
-  const option = g => `<option value="${g.id}">${esc(g.title)}</option>`;
-  if (!S.P.course) { $('#gameSel').innerHTML = S.P.games.map(option).join(''); return; }
+// The contents of the book as a list to choose from: [[heading, [[value, title], ...]], ...]
+function contentsDialog(title, groups, current, choose) {
+  const all = groups.reduce((n, g) => n + g[1].length, 0);
+  const rows = q => groups.map(([h, l]) => {
+    const hit = l.filter(([, t]) => !q || `${h} ${t}`.toLowerCase().includes(q));
+    return hit.length ? `${h ? `<h3>${esc(h)}</h3>` : ''}${hit.map(([v, t]) => `<button type="button" data-v="${v}" ${v === current ? 'aria-current="true"' : ''}>${esc(t)}</button>`).join('')}` : '';
+  }).join('') || '<p class="muted">Nothing found.</p>';
+  openDialog(`<div class="contentsHead"><h2>${esc(title)}</h2><button class="ghost" data-close type="button" aria-label="Close">✕</button></div>${all > 12 ? '<input id="cFind" type="search" placeholder="Search" aria-label="Search the contents">' : ''}<div id="cList" class="contentsList">${rows('')}</div>`, { focus: false });
+  $('#cList').querySelector('[aria-current]')?.scrollIntoView({ block: 'center' });
+  if ($('#cFind')) $('#cFind').oninput = e => { $('#cList').innerHTML = rows(e.target.value.trim().toLowerCase()); };
+  $('#cList').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { closeDialog(); choose(+b.dataset.v); } };
+}
+function gameGroups() {
   const groups = [];
-  for (const g of S.P.games) { if (groups.at(-1)?.[0].chapter !== g.chapter) groups.push([]); groups.at(-1).push(g); }
-  $('#gameSel').innerHTML = groups.map(l => `<optgroup label="${esc(l[0].chapter)}">${l.map(option).join('')}</optgroup>`).join('');
+  for (const g of S.P.games) { const h = S.P.course ? g.chapter : ''; if (groups.at(-1)?.[0] !== h) groups.push([h, []]); groups.at(-1)[1].push([g.id, g.title]); }
+  return groups;
+}
+// Go to a section, or to one heading in it. In a PGN the board goes along to the game that starts there.
+function toSection(i, block) {
+  if (!S.sections[i]) return;
+  S.sec = i; renderSection();
+  const { start, end } = S.sections[i], g = S.rec.kind === 'pgn' && S.P.games.find(x => x.head >= (block ?? start) && x.head < end);
+  if (g) goTo(g, g.root, { follow: false });
+  const pane = $('#pane-book'), el = block > start && $(`#text [data-b="${block}"]`);
+  pane.scrollTop = el ? pane.scrollTop + el.getBoundingClientRect().top - pane.getBoundingClientRect().top - 70 : 0;
+  savePos();
 }
 
 function buildSections(blocks, perGame) {
@@ -400,6 +528,8 @@ function blockHtml(b, bi) {
   const fen = S.rec.settings.overrides[bi] || b.fen;
   if (b.t === 'img' || b.t === 'diagram') {
     const anchor = links.find(l => l.diagram);
+    // a PGN has no printed diagrams, only positions its games start from: those belong on the board, not in the text
+    if (S.rec.kind === 'pgn' && anchor) return `<p data-b="${bi}"><button type="button" class="ghost small toBoard" data-g="${anchor.g}" data-n="${anchor.n}">Show the position on the board</button></p>`;
     let img = '';
     if (b.img || (b.src && S.rec.base)) { let u = b.src && S.rec.base + b.src; if (b.img) { u = URL.createObjectURL(b.img); S.urls.push(u); } img = `<img src="${u}" alt="${esc(b.text || 'Diagram')}" loading="lazy">`; }
     // a scanned diagram that the moves don't confirm and that was hard to read is shown next to its photo
@@ -431,8 +561,8 @@ function renderSection() {
   let h = '';
   for (let i = s.start; i < s.end; i++) h += blockHtml(S.rec.blocks[i], i);
   $('#text').innerHTML = h;
-  $('#secSel').value = String(S.sec);
-  $('#secPrev').disabled = S.sec === 0; $('#secNext').disabled = S.sec >= S.sections.length - 1;
+  $('#secSel').textContent = s.title;
+  $('#secPrev').disabled = $('#secStepPrev').disabled = S.sec === 0; $('#secNext').disabled = $('#secStepNext').disabled = S.sec >= S.sections.length - 1;
   markText(false);
 }
 function sectionOfBlock(bi) { return S.sections.findIndex(s => bi >= s.start && bi < s.end); }
@@ -459,7 +589,7 @@ $('#text').addEventListener('click', async e => {
     if (mv.dataset.threat) { const th = JSON.parse(mv.dataset.threat); cg.setAutoShapes(th.map(([o, d], i) => ({ orig: o, dest: d, brush: i ? 'paleRed' : 'red' }))); setStatus(`Idea: <b>${esc(mv.textContent)}</b> (a threat, not a move played)`); }
     return;
   }
-  const mini = e.target.closest('.mini');
+  const mini = e.target.closest('.mini,.toBoard');
   if (mini) {
     if (mini.dataset.n) { const g = S.P.games[+mini.dataset.g]; goTo(g, g.byId.get(+mini.dataset.n), { follow: false }); }
     else loosePosition(mini.dataset.fen);
@@ -469,9 +599,13 @@ $('#text').addEventListener('click', async e => {
   const cl = e.target.closest('[data-claude]'); if (cl) { readDiagramWithClaude(+cl.dataset.claude, cl); return; }
 });
 $('#text').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('mini')) { e.preventDefault(); e.target.click(); } });
-$('#secSel').onchange = () => { S.sec = +$('#secSel').value; renderSection(); $('#pane-book').scrollTop = 0; savePos(); };
-$('#secPrev').onclick = () => { if (S.sec > 0) { S.sec--; renderSection(); $('#pane-book').scrollTop = 0; } };
-$('#secNext').onclick = () => { if (S.sec < S.sections.length - 1) { S.sec++; renderSection(); $('#pane-book').scrollTop = 0; } };
+$('#secSel').onclick = () => {
+  if (!S.P.course) return contentsDialog('Contents', [['', S.sections.map((x, i) => [i, x.title])]], S.sec, i => toSection(i));
+  const here = S.g && sectionOfBlock(S.g.head) === S.sec ? S.g.id : S.P.games.find(g => sectionOfBlock(g.head) === S.sec)?.id;
+  contentsDialog('Contents', gameGroups(), here, id => { const { head } = S.P.games[id]; toSection(sectionOfBlock(head), head); });
+};
+$('#secPrev').onclick = $('#secStepPrev').onclick = () => toSection(S.sec - 1);
+$('#secNext').onclick = $('#secStepNext').onclick = () => toSection(S.sec + 1);
 
 function loosePosition(fen) {
   const root = { id: 1, parent: null, san: null, fen, ply: 0, nags: [], comment: '', kids: [], refs: [] };
@@ -505,7 +639,6 @@ async function reparse() {
   await saveRec(S.rec);
   const before = S.P;
   S.P = parse(S.rec); moveProgress(before, S.P, S.progress); store.saveProgress(S.progress).catch(() => { }); S.ex = makeExercises(S.P);
-  fillGames();
   $('#quality').textContent = `${S.P.games.length} games · ${S.P.linked} moves${S.P.unlinked ? ` · ${S.P.unlinked} unplaced` : ''}`;
   renderSection();
   const g = keep && S.P.games[keep.g];
@@ -540,7 +673,7 @@ function goTo(g, n, { follow = true } = {}) {
   analyse();
   savePos();
 }
-function savePos() { if (S.rec && S.g && S.g.id >= 0) ls.set('pos:' + S.rec.id, { g: S.g.id, n: typeof S.node.id === 'number' ? S.node.id : S.g.root.id, sec: S.sec }); }
+function savePos() { if (S.rec && S.g && S.g.id >= 0) ls.set('pos:' + S.rec.id, { g: S.g.id, n: typeof S.node.id === 'number' ? S.node.id : S.g.root.id, sec: S.sec, title: S.sections[S.sec]?.title }); }
 function moveLabel(n) { const p = n.ply - 1; const num = Math.floor(p / 2) + 1; return (p % 2 === 0 ? num + '.' : num + '...') + n.san + n.nags.map(x => NAG_TEXT[x] || '').join(''); }
 function renderStatus() {
   const n = S.node; if (!n) return;
@@ -573,7 +706,7 @@ addEventListener('keydown', e => {
 // ---------- move tree ----------
 function renderMoves() {
   if (S.tab !== 'moves' || !S.g) return;
-  $('#gameSel').value = String(S.g.id);
+  $('#gameSel').textContent = S.g.title;
   const cur = S.node;
   const mv = (n, force) => {
     const p = n.ply - 1, num = Math.floor(p / 2) + 1;
@@ -600,7 +733,7 @@ function renderMoves() {
   $('#nodeComment').textContent = c || ''; $('#nodeComment').classList.toggle('has', !!c);
 }
 $('#moves').addEventListener('click', e => { const m = e.target.closest('.mv[data-n]'); if (!m) return; const id = /^u/.test(m.dataset.n) ? m.dataset.n : +m.dataset.n; const n = S.g.byId.get(id); if (n) goTo(S.g, n, { follow: false }); });
-$('#gameSel').onchange = () => { const g = S.P.games[+$('#gameSel').value]; if (g) goTo(g, g.root); };
+$('#gameSel').onclick = () => contentsDialog('Games', gameGroups(), S.g?.id, id => goTo(S.P.games[id], S.P.games[id].root));
 
 // ---------- PGN ----------
 async function copy(text, what) { try { await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { openDialog(`<h2>${esc(what)}</h2><textarea readonly>${esc(text)}</textarea><div class="row"><button class="btn" data-close type="button">Close</button></div>`); } }

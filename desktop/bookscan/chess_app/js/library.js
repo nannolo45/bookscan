@@ -1,15 +1,17 @@
 // Library export / import as one .zip, so books and training progress can move
 // between browsers, devices or a new host app. Format documented in PORTING.md.
 import { store } from './store.js';
+import { mergeShelf } from './shelf.js';
 
 export const FORMAT = 'chess-book-lessons-library';
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/webp': 'webp' };
 const MIME = Object.fromEntries(Object.entries(EXT).map(([m, e]) => [e, m]));
 
-export async function exportLibrary(onProgress = () => { }) {
+// shelf: the reader's folders and views (shelf.js)
+export async function exportLibrary(onProgress = () => { }, shelf = null) {
   const zip = new self.JSZip();
   const metas = await store.list();
-  const manifest = { format: FORMAT, version: 1, exported: new Date().toISOString(), books: [] };
+  const manifest = { format: FORMAT, version: 1, exported: new Date().toISOString(), shelf, books: [] };
   for (let i = 0; i < metas.length; i++) {
     onProgress(i / metas.length, `Packing ${metas[i].title}`);
     const rec = await store.get(metas[i].id); if (!rec) continue;
@@ -36,7 +38,8 @@ export async function exportLibrary(onProgress = () => { }) {
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
 }
 
-export async function importLibrary(file, onProgress = () => { }) {
+// -> { books: how many, shelf: the one given with the imported folders and views added }
+export async function importLibrary(file, onProgress = () => { }, shelf = null) {
   const zip = await self.JSZip.loadAsync(file);
   const mf = zip.file('manifest.json');
   if (!mf) throw new Error('This .zip is not a library export (no manifest.json)');
@@ -59,5 +62,5 @@ export async function importLibrary(file, onProgress = () => { }) {
     if (pf) await store.saveProgress({ ...JSON.parse(await pf.async('text')), id: m.id });
     done++;
   }
-  return done;
+  return { books: done, shelf: manifest.shelf ? mergeShelf(shelf, manifest.shelf) : shelf };
 }
