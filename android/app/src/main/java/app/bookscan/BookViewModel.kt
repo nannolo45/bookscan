@@ -61,7 +61,7 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
         saveSettings(s); return true
     }
 
-    private val notPaired = "Pair with your server first: tap \"Scan pairing code\" above, or type the server address and token."
+    private val notPaired = "Pair with your server first: Settings › My server › Scan pairing code."
 
     suspend fun checkServerClaude(s: Settings): String = if (s.serverUrl.isBlank() || s.token.isBlank()) "✗ $notPaired" else try {
         ServerClient(s.serverUrl, s.token, s.reader, s.awayUrl).checkClaude()
@@ -130,7 +130,7 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
     fun digitize(book: Book) {
         if (job?.isActive == true) return
         if (_settings.value.processing == "server" && !_settings.value.useServer) {
-            _error.value = "$notPaired (Settings › Where to process books)"; return
+            _error.value = notPaired; return
         }
         if (book.isChess && (!_settings.value.useServer || _settings.value.reader == "ocr")) {
             _error.value = "Chess books are read by Claude on your server: OCR can't read diagrams or piece symbols. " +

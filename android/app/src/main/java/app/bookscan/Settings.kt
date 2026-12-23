@@ -11,6 +11,7 @@ data class Settings(
     val awayUrl: String = "",          // optional second address, e.g. the NAS's Tailscale address
     val token: String = "",
     val reader: String = "ocr",        // "ocr" or "claude" (server mode: Claude reads the words)
+    val reopenAfterUpdate: Boolean = true,  // needs the "Display over other apps" permission, see Updater
 ) {
     val useServer get() = processing == "server" && serverUrl.isNotBlank() && token.isNotBlank()
 
@@ -26,6 +27,7 @@ data class Settings(
                 awayUrl = p.getString("awayUrl", "")!!,
                 token = p.getString("token", "")!!,
                 reader = p.getString("reader", "ocr")!!,
+                reopenAfterUpdate = p.getBoolean("reopenAfterUpdate", true),
             )
         }
 
@@ -34,7 +36,7 @@ data class Settings(
                 .putString("theme", s.theme).putString("processing", s.processing)
                 .putString("serverUrl", s.serverUrl.trim().trimEnd('/'))
                 .putString("awayUrl", s.awayUrl.trim().trimEnd('/')).putString("token", s.token.trim())
-                .putString("reader", s.reader)
+                .putString("reader", s.reader).putBoolean("reopenAfterUpdate", s.reopenAfterUpdate)
                 .apply()
         }
 
