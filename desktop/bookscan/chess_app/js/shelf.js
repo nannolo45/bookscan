@@ -1,4 +1,4 @@
-// The library as one list: books on this device and PGN files on the NAS, wherever they lie there.
+// The library as one list: books on this device and PGN files on the NAS (or in a folder of the phone), wherever they lie there.
 // The reader's own folders, saved views and order are kept here, apart from the books themselves.
 import { commentKey } from './comments.js';
 import { titleOf, cleanTitle } from './collection.js';
@@ -11,7 +11,7 @@ export const FIELDS = {
   title: { name: 'Title', dir: 1, ways: ['A to Z', 'Z to A'] },
   type: { name: 'Type', dir: 1, ways: ['A to Z', 'Z to A'] },
   author: { name: 'Author', dir: 1, ways: ['A to Z', 'Z to A'], none: 'No author' },
-  place: { name: 'Folder on the NAS', dir: 1, ways: ['A to Z', 'Z to A'], none: 'Not in a folder' },
+  place: { name: 'Folder it lies in', dir: 1, ways: ['A to Z', 'Z to A'], none: 'Not in a folder' },
   size: { name: 'Size', dir: -1, ways: ['largest first', 'smallest first'], none: 'No size' }
 };
 export const ALL = { folder: '', type: '', state: '', sort: [['added', -1], ['title', 1]], headings: false };

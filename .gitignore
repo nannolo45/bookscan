@@ -7,7 +7,7 @@ desktop/packaging/bookscan.ico
 desktop/data/
 android/.gradle/
 android/build/
-android/app/build/
+android/*/build/
 android/local.properties
 *.apk
 android/.kotlin/

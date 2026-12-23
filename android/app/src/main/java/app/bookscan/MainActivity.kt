@@ -56,7 +56,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
@@ -583,13 +582,7 @@ private fun mimeOf(f: File) = when (f.extension.lowercase()) {
     "pdf" -> "application/pdf"; "epub" -> "application/epub+zip"; "zip" -> "application/zip"; "md" -> "text/markdown"; else -> "*/*"
 }
 
-fun share(context: Context, file: File) {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = mimeOf(file); putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    context.startActivity(Intent.createChooser(send, "Share ${file.name}"))
-}
+fun share(context: Context, file: File) = shareFile(context, file, mimeOf(file))
 
 fun saveAllToDownloads(context: Context, book: Book, files: List<File>) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {

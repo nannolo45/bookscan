@@ -20,12 +20,23 @@ import java.security.MessageDigest
 
 /**
  * Self-updates from the GitHub "latest" release that CI publishes on every push to main.
- * CI uploads Bookscan.apk and then version.json ({versionCode, versionName, sha256}).
+ * For each app CI uploads the APK and then a small file about it ({versionCode, versionName, sha256}).
+ * The app sets [app] when it starts (in its Application, as the receivers below may run without a screen).
  * Android only installs an update signed with the same key as the installed app, so this
  * works once CI signs with the fixed release key (repo secrets ANDROID_KEYSTORE_*).
  */
 object Updater {
-    private const val BASE = "https://github.com/${BuildConfig.UPDATE_REPO}/releases/download/latest"
+    /** Which app this is, and the names of its two files in the release of [repo]. */
+    class App(
+        val name: String, val versionCode: Int, val versionName: String,
+        val repo: String, val apk: String, val info: String,
+        val reopenAfterUpdate: (Context) -> Boolean = { false },
+    ) {
+        val apkUrl get() = "https://github.com/$repo/releases/download/latest/$apk"
+        internal val infoUrl get() = "https://github.com/$repo/releases/download/latest/$info"
+    }
+
+    lateinit var app: App
 
     data class Release(val versionCode: Int, val versionName: String, val sha256: String)
 
@@ -42,14 +53,12 @@ object Updater {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
 
-    val currentVersion: String get() = "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
-
     suspend fun check() {
         if (_state.value is State.Downloading || _state.value is State.Installing) return
         _state.value = State.Checking
         _state.value = try {
             val r = fetchLatest()
-            if (r.versionCode > BuildConfig.VERSION_CODE) State.Available(r) else State.UpToDate
+            if (r.versionCode > app.versionCode) State.Available(r) else State.UpToDate
         } catch (e: java.io.FileNotFoundException) {
             State.Failed("No update has been published on GitHub yet.")
         } catch (e: Exception) {
@@ -59,33 +68,33 @@ object Updater {
 
     /** Downloads the new APK and hands it to Android's installer. */
     suspend fun update(context: Context, r: Release) {
-        val app = context.applicationContext
-        if (!app.packageManager.canRequestPackageInstalls()) {
-            // One-time switch: "Allow from this source" for Bookscan.
-            app.startActivity(Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
+        val ctx = context.applicationContext
+        if (!ctx.packageManager.canRequestPackageInstalls()) {
+            // One-time switch: "Allow from this source" for this app.
+            ctx.startActivity(Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            _state.value = State.Failed("Allow Bookscan to install apps, then tap Update again.")
+            _state.value = State.Failed("Allow ${app.name} to install apps, then tap Update again.")
             return
         }
         try {
             _state.value = State.Downloading(r, 0)
-            val apk = download(app, r)
+            val apk = download(ctx, r)
             _state.value = State.Installing
-            install(app, apk)
+            install(ctx, apk)
         } catch (e: Exception) {
             _state.value = State.Failed("Update failed: ${e.message}")
         }
     }
 
     private suspend fun fetchLatest(): Release = withContext(Dispatchers.IO) {
-        val json = JSONObject(open("$BASE/version.json").inputStream.bufferedReader().use { it.readText() })
+        val json = JSONObject(open(app.infoUrl).inputStream.bufferedReader().use { it.readText() })
         Release(json.getInt("versionCode"), json.getString("versionName"), json.getString("sha256").lowercase())
     }
 
     private suspend fun download(context: Context, r: Release): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "updates").apply { deleteRecursively(); mkdirs() }
-        val file = File(dir, "Bookscan.apk")
-        val conn = open("$BASE/Bookscan.apk")
+        val file = File(dir, app.apk)
+        val conn = open(app.apkUrl)
         val total = conn.contentLengthLong
         val digest = MessageDigest.getInstance("SHA-256")
         conn.inputStream.use { input ->
@@ -112,12 +121,12 @@ object Updater {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
-            // Android 12+: no confirmation tap once Bookscan itself installed the current version.
+            // Android 12+: no confirmation tap once the app itself installed the current version.
             if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val id = installer.createSession(params)
         installer.openSession(id).use { session ->
-            session.openWrite("bookscan.apk", 0, apk.length()).use { out ->
+            session.openWrite("update.apk", 0, apk.length()).use { out ->
                 apk.inputStream().use { it.copyTo(out) }
                 session.fsync(out)
             }
@@ -150,7 +159,7 @@ object Updater {
     internal fun onReplaced(context: Context) {
         val startedHere = prefs(context).getBoolean("startedHere", false)
         markUpdateStarted(context, false)
-        if (!startedHere || !Settings.load(context).reopenAfterUpdate || !canReopen(context)) return
+        if (!startedHere || !app.reopenAfterUpdate(context) || !canReopen(context)) return
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
         context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
@@ -178,7 +187,7 @@ object Updater {
             PackageInstaller.STATUS_FAILURE_ABORTED -> _state.value = State.Failed("Update cancelled.")
             PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
                 _state.value = State.Failed("This update is signed with a different key than the installed app. " +
-                    "Uninstall Bookscan once and install the new APK from GitHub; later updates then work from here.")
+                    "Uninstall ${app.name} once and install the new APK from GitHub; later updates then work from here.")
             else -> _state.value = State.Failed("Update failed: " +
                 (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "unknown error"))
         }

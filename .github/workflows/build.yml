@@ -27,7 +27,7 @@ jobs:
           gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             $([ "$RELEASE" = latest ] && echo --prerelease) \
             --title "Bookscan $([ "$RELEASE" = latest ] && echo 'latest build' || echo "$RELEASE")" \
-            --notes "Downloads for Windows (Bookscan-Setup.exe), Linux (AppImage or tar.gz) and Android (Bookscan.apk). See the README for how to install."
+            --notes "Downloads for Windows (Bookscan-Setup.exe), Linux (AppImage or tar.gz) and Android (Bookscan.apk; ChessBooks.apk is the chess board on its own). See the README for how to install."
 
   linux:
     needs: release
@@ -100,19 +100,26 @@ jobs:
           fi
       - run: ./gradlew --no-daemon assembleRelease
         env: { BOOKSCAN_KEYSTORE_PASSWORD: "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" }
-      - run: cp app/build/outputs/apk/release/app-release.apk Bookscan.apk
+      - run: |
+          cp app/build/outputs/apk/release/app-release.apk Bookscan.apk
+          cp chess/build/outputs/apk/release/chess-release.apk ChessBooks.apk
       - name: Upload to release
         if: github.event_name != 'pull_request'
-        run: gh release upload "$RELEASE" Bookscan.apk --clobber --repo "$GITHUB_REPOSITORY"
-      # The app checks version.json in the "latest" release to update itself. Uploaded after the APK,
+        run: gh release upload "$RELEASE" Bookscan.apk ChessBooks.apk --clobber --repo "$GITHUB_REPOSITORY"
+      # Each app checks its own file in the "latest" release to update itself: Bookscan version.json,
+      # Chess Books chess-version.json. Uploaded after the APK,
       # and only for builds signed with the fixed release key: a debug-signed APK cannot update.
-      - name: Publish update info for the app
+      - name: Publish update info for the apps
         if: github.event_name != 'pull_request' && env.BOOKSCAN_KEYSTORE != ''
         run: |
-          printf '{"versionCode": %s, "versionName": "0.1.%s", "sha256": "%s", "commit": "%s"}\n' \
-            "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_NUMBER" "$(sha256sum Bookscan.apk | cut -d' ' -f1)" "$GITHUB_SHA" > version.json
-          cat version.json
-          gh release upload "$RELEASE" version.json --clobber --repo "$GITHUB_REPOSITORY"
+          info() {
+            printf '{"versionCode": %s, "versionName": "0.1.%s", "sha256": "%s", "commit": "%s"}\n' \
+              "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_NUMBER" "$(sha256sum "$1" | cut -d' ' -f1)" "$GITHUB_SHA" > "$2"
+            cat "$2"
+          }
+          info Bookscan.apk version.json
+          info ChessBooks.apk chess-version.json
+          gh release upload "$RELEASE" version.json chess-version.json --clobber --repo "$GITHUB_REPOSITORY"
 
   # Processing server image for a NAS or any Docker host (x86 and ARM, e.g. UGREEN DH4300 Plus):
   # ghcr.io/<owner>/bookscan-server:latest (pushes to main) and :<tag> for v* tags.
