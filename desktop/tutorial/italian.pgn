@@ -1,0 +1,27 @@
+[Event "Italian Game: first steps"]
+[White "1. The quiet Italian"]
+[Black "The main line with c3 and d3"]
+[Result "*"]
+
+{The Italian Game brings the bishop to its most active square at once. White then builds the centre slowly with c3 and d3.} 1. e4 e5 2. Nf3 {Attacking the pawn on e5.} Nc6 3. Bc4 {The bishop looks at f7, the weakest point in Black's camp.} Bc5 (3... Nf6 {The Two Knights. White can stay quiet here too.} 4. d3 Be7 5. O-O O-O 6. Re1 d6 7. c3) 4. c3 {Preparing d4, and giving the bishop a retreat on c2.} Nf6 5. d3 {Calm and solid. White keeps the centre and castles next.} (5. d4 exd4 6. cxd4 Bb4+ {leads to sharp play.}) 5... d6 6. O-O O-O 7. Re1 a6 {Making room for the bishop on a7.} 8. a4 Ba7 9. h3 {Stopping ...Bg4 before the knight goes to d2.} *
+
+[Event "Italian Game: first steps"]
+[White "1. The quiet Italian"]
+[Black "Black plays 3...d6"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 d6 {Solid, but a little passive.} 4. c3 Nf6 5. d3 Be7 6. O-O O-O 7. Re1 {The same set-up as in the main line.} *
+
+[Event "Italian Game: first steps"]
+[White "2. Traps to know"]
+[Black "The greedy knight"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Nd4? {A well-known trap, but White is simply better after a calm reply.} 4. Nxd4! {Best. Taking on e5 is what Black hopes for.} (4. Nxe5? Qg5! {Now both e5 and g2 are attacked.}) 4... exd4 5. O-O {White is ahead in development.} *
+
+[Event "Italian Game: first steps"]
+[White "2. Traps to know"]
+[Black "Legal's mate"]
+[Result "*"]
+
+1. e4 e5 2. Nf3 d6 3. Bc4 Bg4? {The pin is only an illusion.} 4. Nc3 g6? 5. Nxe5! {Giving up the queen.} Bxd1 6. Bxf7+ Ke7 7. Nd5# {Three small pieces are enough.} *
