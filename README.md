@@ -45,7 +45,8 @@ same way as Bookscan.
 * Stockfish analysis, variations, exercises and line drills, all on the phone.
 * **Download all my books** in Bookscan's chess library makes one .zip of every book, with folders and training records.
   Open that .zip in Chess Books to have it all there. A .zip with just PGN files works too.
-* **Your repertoires** collects the openings you play from your books, for White and for Black, and saves them as PGN.
+* **Your repertoires** collects the openings you play from your books, for White and for Black, and saves them as PGN. **Train today's moves**
+  asks for the ones that are due.
 
 Scanning paper books stays in Bookscan. Both apps use the same board (`desktop/bookscan/chess_app`).
 

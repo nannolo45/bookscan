@@ -324,3 +324,15 @@ label.check input{width:20px;height:20px;flex:none}
 .repChoices{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:10px}.repChoice{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
 .repWhat .check{margin-top:4px;align-items:flex-start;padding:6px 0}
 .check input[type=radio]{margin-top:2px}
+
+/* repertoire training */
+#repToday{width:100%;justify-content:center;text-align:center;margin-bottom:10px}
+.todo{color:var(--accent)}
+#rep.training #repTabs,#rep.training #repControls [data-nav]:not([data-nav=flip]),#rep.training #repEngine{display:none}
+.trainBar{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+#rep .t{flex:1;height:8px;border-radius:4px;background:var(--line);overflow:hidden}#rep .t i{display:block;height:100%;background:var(--good)}
+.repChapter{display:flex;align-items:center;gap:8px;min-height:44px;border-bottom:1px solid var(--line)}
+.repChapter input{width:20px;height:20px;flex:none}.repChapter button{flex:1;min-height:44px;border:0;background:none;text-align:left;cursor:pointer;padding:0;overflow-wrap:anywhere}
+#rep .repChapter .t{flex:0 0 56px}.repChapter .small{min-width:44px;text-align:right}
+.repChapter.off button,.repChapter.off .small{color:var(--muted)}.repChapter.off .t{opacity:.4}
+.repLimits label{display:flex;align-items:center;gap:8px;font-size:14px}

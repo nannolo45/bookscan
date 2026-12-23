@@ -2,6 +2,7 @@
 // in the same position share one answer.
 //
 //   { id, name, color: 'white' | 'black', home, active, created, updated,
+//     chapters?: { [name]: { label?, off? } },
 //     roots: [fen], pos: { [posKey]: { fen, play?, open?, moves: { [san]: { fen, nags, src: [{ book, title, game, note }] } } } } }
 //
 // play: the move the reader plays, where it is their turn; the other moves there are alternatives.
@@ -170,6 +171,7 @@ export function mergeRep(here, other) {
     q.play ||= p.play;
   }
   for (const r of b.roots) if (!out.roots.some(x => posKey(x) === posKey(r))) out.roots.push(r);
+  if (a.chapters || b.chapters) out.chapters = { ...b.chapters, ...a.chapters };
   out.home = here.home; out.active = here.active;
   return out;
 }
