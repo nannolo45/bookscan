@@ -162,15 +162,28 @@ export const nextOf = n => n.kids.find(k => !k.note) || (n.note ? n.kids[0] : un
 export function mainline(g) { const a = [g.root]; let n = g.root; while ((n = nextOf(n))) a.push(n); return a; }
 export function pathTo(n) { const a = []; while (n) { a.unshift(n); n = n.parent; } return a; }
 
+// One move from a position -> { san, fen, from, to }, or null. Finding legal moves is by far the slowest part of
+// opening a book, and the same moves come up again when it is stored and shown, so the answers are kept.
+const tried = new Map();
+export function tryMove(fen, san) {
+  const key = fen + '|' + san;
+  let r = tried.get(key);
+  if (r === undefined) {
+    r = null;
+    try { const c = new Chess(fen), m = c.move(san); r = { san: m.san, fen: c.fen(), from: m.from, to: m.to }; } catch { }
+    if (tried.size > 60000) tried.clear();
+    tried.set(key, r);
+  }
+  return r;
+}
+
 export function legalCount(node, moves) {
-  let c;
-  try { c = new Chess(node.fen); } catch { return { k: 0 }; }
   const sans = [];
+  let fen = node.fen;
   for (const m of moves) {
-    let mv = null;
-    try { mv = c.move(m.san); } catch { mv = null; }
+    const mv = tryMove(fen, m.san);
     if (!mv) break;
-    sans.push({ san: mv.san, fen: c.fen(), from: mv.from, to: mv.to });
+    sans.push(mv); fen = mv.fen;
   }
   return { k: sans.length, sans };
 }

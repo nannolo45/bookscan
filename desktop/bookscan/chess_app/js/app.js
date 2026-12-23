@@ -9,8 +9,10 @@ import { Trainer } from './trainer.js';
 import { platform } from './platform.js';
 import { exportLibrary, importLibrary } from './library.js';
 import { openLesson, moveProgress } from './lesson.js';
+import { commentKey } from './comments.js';
 import { readPgn, decodePgn, looksLikePgn, MAX_GAMES } from './pgn.js';
 import { batches, tidyBatches } from './tidy.js';
+import { listFiles, readFile, byFolder, titleOf as fileTitle, isSame, MAX_SIZE } from './collection.js';
 
 {
 const $ = s => document.querySelector(s);
@@ -89,7 +91,7 @@ async function renderLibrary() {
   </div>`).join('');
 }
 $('#books').addEventListener('click', async e => {
-  const o = e.target.closest('[data-open]'); if (o) { openBook(o.dataset.open); return; }
+  const o = e.target.closest('[data-open]'); if (o) { openStored(o.dataset.open); return; }
   const d = e.target.closest('[data-del]');
   if (d) {
     if (d.dataset.confirm) { await store.del(d.dataset.del); toast('Removed from this browser'); renderLibrary(); }
@@ -98,12 +100,19 @@ $('#books').addEventListener('click', async e => {
 });
 
 function showView(v) {
+  document.body.classList.toggle('studying', v === 'study');
   $('#library').hidden = v !== 'library'; $('#study').hidden = v !== 'study';
   $('#settingsBtn').hidden = v !== 'study';
-  if (v === 'library') { $('#bookTitle').textContent = ''; if (engine) engine.stop(); renderLibrary(); }
+  if (v === 'library') { $('#bookTitle').textContent = ''; if (engine) engine.stop(); renderLibrary(); showNas(); }
   ls.set('view', v);
 }
 $('#homeBtn').onclick = () => showView('library');
+// The phone's Back button: true if there was something to go back from in here
+self.bookscanBack = () => {
+  if (!$('#overlay').hidden) { if ($('#overlay').dataset.closable) closeDialog(); return true; }
+  if ($('#study').hidden || new URLSearchParams(location.search).get('lesson')) return false;
+  showView('library'); return true;
+};
 
 // ---------- import ----------
 function progressDialog(title) {
@@ -133,14 +142,17 @@ async function importFile(file) {
 }
 $('#tidyFirst').checked = ls.get('tidyFirst', false);
 $('#tidyFirst').onchange = () => ls.set('tidyFirst', $('#tidyFirst').checked);
-async function importPgn(text, name) {
+async function importPgn(text, name, nas) {
   const prog = progressDialog(`Opening ${name}`); prog(.5, 'Reading the games…');
   await new Promise(r => setTimeout(r, 30));
   try {
     const { blocks, book, total } = readPgn(text, name);
     if (!book.linked && !book.games.some(g => g.tags.FEN)) throw new Error('There are no chess moves in it');
-    const rec = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), title: name, author: '', kind: 'pgn', pgn: text, blocks, settings: { lang: 'en', custom: {}, overrides: {} }, added: Date.now() };
-    await saveRec(rec, book); closeDialog();
+    const old = nas && await store.get(nas.id).catch(() => null);
+    const before = old && parse(old);
+    const rec = old ? Object.assign(old, { pgn: text, blocks, nas }) : { id: nas?.id || 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), title: name, author: '', kind: 'pgn', pgn: text, blocks, settings: { lang: 'en', custom: {}, overrides: {} }, added: Date.now(), ...(nas ? { nas } : {}) };
+    if (before) { const p = await store.progress(rec.id); moveProgress(before, parse(rec), p); await store.saveProgress(p); }
+    await saveRec(rec); closeDialog();
     if (platform.tidy && $('#tidyFirst').checked) await tidyBook(rec);
     await openBook(rec.id, rec);
     if (total > MAX_GAMES) toast(`This file has ${total} games. The first ${MAX_GAMES} were opened.`, 7000);
@@ -170,6 +182,61 @@ async function tidyBook(rec) {
   closeDialog();
   if (failed) toast('Claude could not tidy all of the text: ' + (failed.message || failed) + ' You can carry on from the book\'s Settings.', 9000);
 }
+// ---------- the PGN folder on the NAS ----------
+let nasFiles = [], nasAsked = 0;
+async function showNas(fresh) {
+  if (!platform.inBookscan) return;
+  const ask = ++nasAsked, info = $('#nasInfo'), kept = ls.get('nasFiles', null);
+  if (!nasFiles.length && kept) { nasFiles = kept; $('#nas').hidden = false; await renderNas(); }
+  info.textContent = nasFiles.length ? '' : 'Looking for PGN files…';
+  $('#nasRefresh').disabled = true;
+  try {
+    const got = await listFiles(fresh); if (ask !== nasAsked) return;
+    $('#nas').hidden = !got.server;
+    nasFiles = got.files; ls.set('nasFiles', got.files.length ? got.files : null);
+    info.textContent = !got.folder ? 'No PGN folder is set up yet. In the NAS\'s docker-compose.yml add your folder under "volumes", for example "- /volume1/Chess:/pgn:ro", and recreate the container.'
+      : nasFiles.length ? `${nasFiles.length} PGN file${nasFiles.length === 1 ? '' : 's'}` : 'There are no PGN files in the folder yet.';
+  } catch (err) {
+    if (ask !== nasAsked) return;
+    $('#nas').hidden = false;
+    info.textContent = err.message + (nasFiles.length ? ' Files you opened before still open.' : '');
+  }
+  $('#nasRefresh').disabled = false;
+  await renderNas();
+}
+const nasId = path => 'nas-' + commentKey(path);
+const nasOpen = new Set();      // folders that are unfolded
+async function renderNas() {
+  const find = $('#nasFind').value.trim(), groups = byFolder(nasFiles, find);
+  const have = new Map(((await store.list().catch(() => [])) || []).map(b => [b.id, b]));
+  $('#nasFind').hidden = nasFiles.length < 8 && !find;
+  const size = n => n < 1e6 ? Math.max(1, Math.round(n / 1000)) + ' KB' : (n / 1e6).toFixed(1) + ' MB';
+  $('#nasFiles').innerHTML = groups.map(([dir, files]) => `<details data-dir="${esc(dir)}" ${find || groups.length === 1 || nasOpen.has(dir) ? 'open' : ''}>
+    <summary><span>${esc(dir.replace(/\//g, ' › ') || 'Main folder')}</span><span class="muted small">${files.length}</span></summary>
+    ${files.slice(0, 500).map(f => { const b = have.get(nasId(f.path)); return `<button type="button" class="nasFile" data-path="${esc(f.path)}"><span>${esc(fileTitle(f.path))}</span><span class="muted small">${b ? (isSame(b, f) ? 'On this device' : 'Changed') : size(f.size)}</span></button>`; }).join('')}
+    ${files.length > 500 ? '<p class="muted small">Only the first 500 are shown. Search to find the others.</p>' : ''}</details>`).join('')
+    || (find ? '<p class="muted">Nothing found.</p>' : '');
+}
+$('#nasFiles').addEventListener('toggle', e => { const d = e.target.dataset?.dir; if (d === undefined || $('#nasFind').value.trim()) return; if (e.target.open) nasOpen.add(d); else nasOpen.delete(d); }, true);
+$('#nasFind').addEventListener('input', () => { clearTimeout(renderNas.wait); renderNas.wait = setTimeout(renderNas, 150); });
+$('#nasRefresh').onclick = () => showNas(true);
+$('#nasFiles').addEventListener('click', e => { const b = e.target.closest('[data-path]'); if (b) openNas(nasFiles.find(f => f.path === b.dataset.path)); });
+async function openNas(file) {
+  if (!file) return;
+  const id = nasId(file.path), name = fileTitle(file.path), old = await store.get(id).catch(() => null);
+  if (isSame(old, file)) return openStored(id, old);
+  if (file.size > MAX_SIZE) { toast('This file is too big to open here. Split it into files of up to 40 MB.', 6000); return; }
+  progressDialog(`Opening ${name}`)(.2, 'Getting the file from your NAS…');
+  try {
+    const text = decodePgn(await readFile(file.path));
+    await importPgn(text, name, { id, path: file.path, size: file.size, changed: file.changed });
+  } catch (err) {
+    closeDialog();
+    if (old) { toast(`${err.message} Opened the copy on this device.`, 5000); return openStored(id, old); }
+    toast(err.message, 6000);
+  }
+}
+
 function detectLang(blocks) {
   const sample = blocks.slice(0, 1500);
   let best = 'en', bestN = -1;
@@ -254,6 +321,12 @@ function closeDialog() { $('#overlay').hidden = true; $('#dialog').innerHTML = '
 $('#overlay').addEventListener('click', e => { if (e.target.closest('[data-close]') || (e.target.id === 'overlay' && $('#overlay').dataset.closable)) closeDialog(); });
 
 // ---------- open a book ----------
+// A whole course takes a few seconds on a phone: say so first
+async function openStored(id, rec) {
+  progressDialog('Opening')(.6, 'Setting up the moves…');
+  await new Promise(r => setTimeout(r, 30));
+  try { await openBook(id, rec); } finally { if (!$('#pbar')) return; closeDialog(); }
+}
 async function openBook(id, rec, P) {
   rec = rec || await store.get(id);
   if (!rec) { toast('That book is no longer in this browser'); return; }
@@ -264,7 +337,7 @@ async function openBook(id, rec, P) {
   S.progress = await store.progress(rec.id).catch(() => ({ id: rec.id, ex: {}, drill: {}, guess: {} }));
   S.sections = buildSections(rec.blocks, rec.kind === 'pgn');
   rec.opened = Date.now();
-  store.putMeta((({ blocks, pdfData, ...m }) => ({ ...m, blockCount: blocks.length }))(rec)).catch(() => { });
+  store.putMeta((({ blocks, pdfData, pgn, tidy, ...m }) => ({ ...m, blockCount: blocks.length }))(rec)).catch(() => { });
   $('#bookTitle').textContent = rec.title;
   $('#pageBtn').hidden = rec.kind !== 'pdf' && !rec.pages;
   showView('study');
@@ -276,7 +349,7 @@ async function openBook(id, rec, P) {
   S.sec = last?.sec ?? 0;
   renderSection();
   const g = (last && S.P.games[last.g]) || S.P.games[0];
-  if (g) { const n = (last && g.byId.get(last.n)) || g.root; goTo(g, n, { follow: false }); }
+  if (g) { const n = (last && g.byId.get(last.n)) || g.root; goTo(g, n, { follow: false }); if (last && n.parent) markText(true); }
   else { S.g = null; S.node = null; setBoard(START, { movable: false }); }
   trainer.reset();
   if (S.tab === 'train') trainer.render();
@@ -375,9 +448,7 @@ function markText(scroll) {
   els.forEach(e => e.classList.add('on'));
   if (scroll && els[0] && S.tab === 'book') {
     const pane = $('#pane-book'); const r = els[0].getBoundingClientRect(), pr = pane.getBoundingClientRect();
-    const mobile = matchMedia('(max-width:900px)').matches;
-    if (mobile) { const top = $('.boardCol').getBoundingClientRect().bottom; if (r.top < top + 10 || r.bottom > innerHeight - 20) scrollTo({ top: scrollY + r.top - top - 80, behavior: 'smooth' }); }
-    else if (r.top < pr.top + 60 || r.bottom > pr.bottom - 20) pane.scrollTo({ top: pane.scrollTop + r.top - pr.top - pr.height / 3, behavior: 'smooth' });
+    if (r.top < pr.top + 60 || r.bottom > pr.bottom - 20) pane.scrollTo({ top: pane.scrollTop + r.top - pr.top - pr.height / 3, behavior: 'smooth' });
   }
 }
 $('#text').addEventListener('click', async e => {

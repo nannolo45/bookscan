@@ -27,6 +27,9 @@ services:
       CLAUDE_CODE_OAUTH_TOKEN: ""
     volumes:
       - ./data:/data              # jobs, results and Docling's models live here
+      # Your chess PGNs: put the NAS folder that holds them before the colon, and remove the "#".
+      # Subfolders are included. The folder is only read. They appear in the app under "Chess board".
+      # - /volume1/Chess:/pgn:ro
     deploy:
       resources:
         limits:

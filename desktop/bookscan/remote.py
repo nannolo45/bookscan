@@ -49,6 +49,16 @@ class Remote:
     def ping(self) -> dict:
         return json.loads(self._req("GET", "/api/ping", timeout=10))
 
+    def pgns(self, query: str = "") -> bytes:
+        """/api/pgns, or one of its files with query = "/file?path=..."."""
+        try:
+            return self._req("GET", "/api/pgns" + query, timeout=60)
+        except RemoteError as e:
+            if "answered 404" in str(e):
+                raise RemoteError("This file is no longer in the PGN folder." if query.startswith("/file") else
+                                  "Your server is too old for PGN folders. Update it (recreate the container), then try again.") from e
+            raise
+
     def tidy(self, items: list[dict], reader: str) -> list[dict]:
         if not self.ping().get("tidy"):
             raise RemoteError("Your server is too old to tidy PGN files. Update it (recreate the container), then try again.")

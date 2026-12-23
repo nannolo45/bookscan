@@ -31,7 +31,7 @@ export const store = {
   list: () => tx('meta', 'readonly', s => s.getAll()),
   get: id => tx('books', 'readonly', s => s.get(id)),
   put: async (book) => {
-    const { blocks, pdfData, ...meta } = book;
+    const { blocks, pdfData, pgn, tidy, ...meta } = book;
     meta.blockCount = blocks.length;
     await tx('books', 'readwrite', s => s.put(book));
     await tx('meta', 'readwrite', s => s.put(meta));

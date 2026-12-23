@@ -40,6 +40,12 @@
       <div id="heroBoard" class="heroBoard" aria-hidden="true"></div>
     </div>
     <div class="wrap">
+      <section id="nas" hidden>
+        <div class="row nasHead"><h2>From your NAS</h2><button id="nasRefresh" class="ghost small" type="button">Look again</button></div>
+        <p id="nasInfo" class="muted small"></p>
+        <input id="nasFind" type="text" placeholder="Search by name or folder" aria-label="Search the files on your NAS" hidden>
+        <div id="nasFiles" class="nasFiles"></div>
+      </section>
       <h2>Library</h2>
       <div id="books" class="books"></div>
       <div class="row libTools">

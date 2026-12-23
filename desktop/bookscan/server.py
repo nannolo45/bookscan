@@ -32,7 +32,7 @@ from urllib.parse import quote
 
 from flask import Response, Flask, abort, jsonify, request, send_file
 
-from . import __version__
+from . import __version__, pgns
 from .pipeline import choose_engine
 from .pipeline import Job, run
 from .preprocess import PrepOptions
@@ -205,6 +205,20 @@ def check_claude():
     key = os.environ.get("ANTHROPIC_API_KEY")
     err = check_key(key) if key else "The server has no ANTHROPIC_API_KEY (set it in docker-compose.yml)."
     return jsonify(ok=err is None, message=err or "The server's API key works.")
+
+
+@app.get("/api/pgns")
+def pgn_list():
+    """The PGN files of the folder given to the server, subfolders included."""
+    return jsonify(server=True, **pgns.collection(fresh=bool(request.args.get("fresh"))))
+
+
+@app.get("/api/pgns/file")
+def pgn_file():
+    f = pgns.find(request.args.get("path", ""))
+    if not f:
+        return jsonify(error="This file is no longer in the PGN folder."), 404
+    return send_file(f, mimetype="application/x-chess-pgn")
 
 
 @app.post("/api/tidy")

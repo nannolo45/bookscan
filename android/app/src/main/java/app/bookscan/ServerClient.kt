@@ -47,6 +47,15 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
         (if (j.optBoolean("ok")) "✓ " else "✗ ") + j.optString("message")
     }
 
+    /** The PGN folder of the server: its list (/api/pgns) or one file (/api/pgns/file?path=…). */
+    fun pgns(pathAndQuery: String): ByteArray = try {
+        request("GET", pathAndQuery, timeout = 60_000)
+    } catch (e: IOException) {
+        if (e.message?.contains("answered 404") != true) throw e
+        throw IOException(if (pathAndQuery.startsWith("/api/pgns/file")) "This file is no longer in the PGN folder."
+            else "Your server is too old for PGN folders. Recreate its container to update it.")
+    }
+
     /** Claude on the server restores the layout of some PGN comments. Both sides are JSON, see /api/tidy. */
     suspend fun tidy(json: String): String = withContext(Dispatchers.IO) {
         val body = JSONObject(json).put("reader", reader).toString().toByteArray()
