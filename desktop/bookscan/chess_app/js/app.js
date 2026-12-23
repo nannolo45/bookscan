@@ -9,6 +9,7 @@ import { Trainer } from './trainer.js';
 import { platform } from './platform.js';
 import { exportLibrary, importLibrary } from './library.js';
 import { openLesson, moveProgress } from './lesson.js';
+import { readPgn, decodePgn, looksLikePgn, MAX_GAMES } from './pgn.js';
 
 {
 const $ = s => document.querySelector(s);
@@ -77,7 +78,7 @@ async function renderLibrary() {
   const list = (await store.list().catch(() => [])) || [];
   list.sort((a, b) => (b.opened || b.added) - (a.opened || a.added));
   const el = $('#books');
-  if (!list.length) { el.innerHTML = '<div class="empty">No books yet. Open an EPUB or PDF above, or try the sample lesson.</div>'; return; }
+  if (!list.length) { el.innerHTML = '<div class="empty">No books yet. Open a PGN, EPUB or PDF above, or try the sample lesson.</div>'; return; }
   el.innerHTML = list.map(b => `<div class="book" data-id="${esc(b.id)}">
     <h3>${esc(b.title)}</h3>
     <div class="muted small">${esc(b.author || '')} ${b.kind ? '· ' + esc(b.kind.toUpperCase()) : ''}</div>
@@ -108,8 +109,9 @@ function progressDialog(title) {
   return (f, msg) => { const b = $('#pbar'); if (b) b.style.width = Math.round(f * 100) + '%'; const m = $('#pmsg'); if (m) m.textContent = msg; };
 }
 async function importFile(file) {
+  if (/\.pgn(\.txt)?$/i.test(file.name) || /pgn/i.test(file.type) || (/\.txt$|^[^.]*$/i.test(file.name) && looksLikePgn(await file.slice(0, 4000).text()))) return importPgn(decodePgn(new Uint8Array(await file.arrayBuffer())), file.name.replace(/\.(pgn|txt)/gi, ''));
   const kind = /\.pdf$/i.test(file.name) || file.type === 'application/pdf' ? 'pdf' : /\.epub$/i.test(file.name) || file.type === 'application/epub+zip' ? 'epub' : null;
-  if (!kind) { toast(`${file.name}: only EPUB and PDF files can be opened`); return; }
+  if (!kind) { toast(`${file.name}: only PGN, EPUB and PDF files can be opened`); return; }
   const prog = progressDialog(`Opening ${file.name}`);
   try {
     const res = kind === 'epub' ? await readEpub(file, { onProgress: prog }) : await readPdf(file, { onProgress: prog });
@@ -127,6 +129,20 @@ async function importFile(file) {
     openDialog(`<h2>Could not open ${esc(file.name)}</h2><p>${esc(err.message || err)}</p><p class="muted">Scanned PDFs (pictures of pages, without a text layer) can't be read yet.</p><div class="row"><button class="btn" data-close type="button">Close</button></div>`);
   }
 }
+async function importPgn(text, name) {
+  const prog = progressDialog(`Opening ${name}`); prog(.5, 'Reading the games…');
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const { blocks, book, total } = readPgn(text, name);
+    if (!book.linked && !book.games.some(g => g.tags.FEN)) throw new Error('There are no chess moves in it');
+    const rec = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), title: name, author: '', kind: 'pgn', pgn: text, blocks, settings: { lang: 'en', custom: {}, overrides: {} }, added: Date.now() };
+    await saveRec(rec, book); closeDialog(); await openBook(rec.id, rec, book);
+    if (total > MAX_GAMES) toast(`This file has ${total} games. The first ${MAX_GAMES} were opened.`, 7000);
+  } catch (err) {
+    console.error(err);
+    openDialog(`<h2>Could not open ${esc(name)}</h2><p>${esc(err.message || err)}</p><div class="row"><button class="btn" data-close type="button">Close</button></div>`);
+  }
+}
 function detectLang(blocks) {
   const sample = blocks.slice(0, 1500);
   let best = 'en', bestN = -1;
@@ -136,8 +152,7 @@ function detectLang(blocks) {
   }
   return best;
 }
-async function saveRec(rec) {
-  const P = parse(rec);
+async function saveRec(rec, P = parse(rec)) {
   rec.stats = { games: P.games.length, moves: P.linked, ex: makeExercises(P).length, unlinked: P.unlinked };
   await store.put(rec);
 }
@@ -153,6 +168,7 @@ function applyCustom(blocks, custom) {
   });
 }
 function parse(rec) {
+  if (rec.kind === 'pgn') return readPgn(rec.pgn, rec.title).book;
   const blocks = applyCustom(rec.blocks, rec.settings.custom);
   return parseBook(blocks, { lang: rec.settings.lang, overrides: rec.settings.overrides, title: rec.title });
 }
@@ -189,12 +205,13 @@ async function openSample() {
 }
 $('#pasteBtn').onclick = () => {
   openDialog(`<h2>Paste text from a book</h2>
-  <p class="muted small">Blank lines separate paragraphs. Lines starting with # or ## become chapter headings, **double stars** mark main-line moves, and a line "FEN: …" adds a diagram.</p>
+  <p class="muted small">Blank lines separate paragraphs. Lines starting with # or ## become chapter headings, **double stars** mark main-line moves, and a line "FEN: …" adds a diagram. A pasted PGN is recognised by its [Event "…"] lines.</p>
   <input id="pTitle" type="text" placeholder="Title" aria-label="Title">
   <textarea id="pText" aria-label="Text" placeholder="1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O …"></textarea>
   <div class="row"><button id="pGo" class="btn primary" type="button">Make lesson</button><button class="btn" data-close type="button">Cancel</button></div>`);
   $('#pGo').onclick = async () => {
     const text = $('#pText').value; if (!text.trim()) return;
+    if (looksLikePgn(text)) return importPgn(text, $('#pTitle').value.trim() || 'Pasted games');
     const blocks = textToBlocks(text);
     const rec = { id: 'b' + Date.now().toString(36), title: $('#pTitle').value.trim() || 'Pasted text', author: '', kind: 'text', blocks, settings: { lang: detectLang(blocks), custom: {}, overrides: {} }, added: Date.now() };
     await saveRec(rec); closeDialog(); openBook(rec.id, rec);
@@ -210,15 +227,15 @@ function closeDialog() { $('#overlay').hidden = true; $('#dialog').innerHTML = '
 $('#overlay').addEventListener('click', e => { if (e.target.closest('[data-close]') || (e.target.id === 'overlay' && $('#overlay').dataset.closable)) closeDialog(); });
 
 // ---------- open a book ----------
-async function openBook(id, rec) {
+async function openBook(id, rec, P) {
   rec = rec || await store.get(id);
   if (!rec) { toast('That book is no longer in this browser'); return; }
   for (const u of S.urls) URL.revokeObjectURL(u); S.urls = [];
   S.rec = rec; S.pdf = null;
-  S.P = parse(rec);
+  S.P = P || parse(rec);
   S.ex = makeExercises(S.P);
   S.progress = await store.progress(rec.id).catch(() => ({ id: rec.id, ex: {}, drill: {}, guess: {} }));
-  S.sections = buildSections(rec.blocks);
+  S.sections = buildSections(rec.blocks, rec.kind === 'pgn');
   rec.opened = Date.now();
   store.putMeta((({ blocks, pdfData, ...m }) => ({ ...m, blockCount: blocks.length }))(rec)).catch(() => { });
   $('#bookTitle').textContent = rec.title;
@@ -239,10 +256,10 @@ async function openBook(id, rec) {
   ls.set('lastBook', rec.id);
 }
 
-function buildSections(blocks) {
+function buildSections(blocks, perGame) {
   let cuts = [];
   blocks.forEach((b, i) => { if (b.t === 'h1' || b.t === 'h2') cuts.push(i); });
-  if (cuts.length > 80) cuts = cuts.filter(i => blocks[i].t === 'h1');
+  if (cuts.length > 80 && !perGame) cuts = cuts.filter(i => blocks[i].t === 'h1');
   if (!cuts.length || cuts[0] !== 0) cuts.unshift(0);
   const secs = [];
   for (let k = 0; k < cuts.length; k++) {
@@ -251,7 +268,7 @@ function buildSections(blocks) {
   }
   // merge tiny sections into the next one
   const out = [];
-  for (const s of secs) { const l = out[out.length - 1]; if (l && l.end - l.start < 2) l.end = s.end; else out.push({ ...s }); }
+  for (const s of secs) { const l = out[out.length - 1]; if (l && l.end - l.start < 2 && !perGame) l.end = s.end; else out.push({ ...s }); }
   for (const s of out) {
     const h = blocks.slice(s.start, s.end).find(b => /^h[1-3]$/.test(b.t));
     const pg = blocks[s.start]?.page;
@@ -543,10 +560,10 @@ $('#settingsBtn').onclick = () => {
   const opts = [['', 'leave as is'], ['K', 'King'], ['Q', 'Queen'], ['R', 'Rook'], ['B', 'Bishop'], ['N', 'Knight'], ['', 'Pawn (remove)']];
   openDialog(`<h2>Book settings</h2>
   <label>Title<input id="sTitle" type="text" value="${esc(r.title)}"></label>
-  <label>Piece letters in this book<br><select id="sLang">${Object.entries(LANGS).map(([k, v]) => `<option value="${k}" ${k === r.settings.lang ? 'selected' : ''}>${esc(v.name)} (${v.p.split('').join(' ')})</option>`).join('')}</select></label>
+  <label ${r.kind === 'pgn' ? 'hidden' : ''}>Piece letters in this book<br><select id="sLang">${Object.entries(LANGS).map(([k, v]) => `<option value="${k}" ${k === r.settings.lang ? 'selected' : ''}>${esc(v.name)} (${v.p.split('').join(' ')})</option>`).join('')}</select></label>
   ${sus.length ? `<div><b>Symbols that look like pieces</b><p class="muted small">These characters appear right before squares (like "?f3"), so they are probably figurines from a special font. Tell the app which piece each one is.</p>
   <div class="figmap">${sus.map(([ch, n], i) => `<span class="ch">${esc(ch)}</span><span class="small muted">seen ${n} times</span><select data-ch="${i}">${opts.map(([v, l], j) => `<option value="${j}" ${(r.settings.custom[ch] === v && v !== '' && j < 6) || (j === 0 && r.settings.custom[ch] === undefined) || (j === 6 && r.settings.custom[ch] === '') ? 'selected' : ''}>${l}</option>`).join('')}</select>`).join('')}</div></div>` : '<p class="muted small">No unusual piece symbols found.</p>'}
-  <p class="muted small">${r.kind === 'pdf' ? 'PDF' : r.kind === 'epub' ? 'EPUB' : 'Text'} · ${r.blocks.length} paragraphs · ${S.P.linked} moves placed, ${S.P.unlinked} not placed.</p>
+  <p class="muted small">${r.kind === 'pdf' ? 'PDF' : r.kind === 'epub' ? 'EPUB' : r.kind === 'pgn' ? 'PGN' : r.kind === 'scan' ? 'Scanned' : 'Text'} · ${r.blocks.length} paragraphs · ${S.P.linked} moves placed, ${S.P.unlinked} not placed.</p>
   <div class="row"><button id="sSave" class="btn primary" type="button">Save and re-read</button><button class="btn" data-close type="button">Cancel</button></div>`);
   $('#sSave').onclick = async () => {
     r.title = $('#sTitle').value.trim() || r.title; r.settings.lang = $('#sLang').value;
@@ -630,6 +647,7 @@ $('#posResults').addEventListener('click', async e => {
     } catch (err) { showView('library'); toast('Could not open the scanned book: ' + (err?.message || err), 6000); }
     return;
   }
+  if (q.get('home')) return showView('library');
   const last = ls.get('lastBook', null);
   const list = ok ? await store.list().catch(() => []) : [];
   if (last && ls.get('view', 'study') === 'study' && list.some(b => b.id === last)) openBook(last);

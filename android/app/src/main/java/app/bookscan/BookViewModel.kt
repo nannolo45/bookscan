@@ -16,7 +16,8 @@ sealed class Screen {
     data class Pages(val bookId: String) : Screen()
     data class Digitizing(val bookId: String) : Screen()
     data class Result(val bookId: String) : Screen()
-    data class Board(val bookId: String) : Screen()
+    /** The chess board: a scanned book, or its own library of PGN files and books. */
+    data class Board(val bookId: String?) : Screen()
     data object Settings : Screen()
 }
 

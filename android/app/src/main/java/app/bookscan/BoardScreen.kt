@@ -30,13 +30,14 @@ import androidx.webkit.WebViewAssetLoader
 import java.io.File
 
 /**
- * The board view (desktop/bookscan/chess_app, packed into the APK) showing one scanned chess book.
+ * The board view (desktop/bookscan/chess_app, packed into the APK) showing one scanned
+ * chess book, or without one its own library, where PGN files are opened.
  * It runs on the phone alone: the app, Stockfish and the book are all served from local files, under
  * an address of their own, so the page can keep training progress and start the engine's worker.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun BoardScreen(book: Book, onClose: () -> Unit) {
+fun BoardScreen(book: Book?, onClose: () -> Unit) {
     val dark = LocalPalette.current.paper.luminance() < 0.5f
     var pick by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -48,7 +49,7 @@ fun BoardScreen(book: Book, onClose: () -> Unit) {
         factory = { ctx ->
             val loader = WebViewAssetLoader.Builder()
                 .addPathHandler("/chess/", WebViewAssetLoader.AssetsPathHandler(ctx))
-                .addPathHandler("/book/${book.id}/", WebViewAssetLoader.InternalStoragePathHandler(ctx, book.dir))
+                .addPathHandler("/book/", WebViewAssetLoader.InternalStoragePathHandler(ctx, File(ctx.filesDir, "books")))
                 .build()
             WebView(ctx).apply {
                 settings.javaScriptEnabled = true
@@ -65,14 +66,17 @@ fun BoardScreen(book: Book, onClose: () -> Unit) {
                     override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                         pick?.onReceiveValue(null)
                         pick = callback
-                        picker.launch(arrayOf("application/epub+zip", "application/pdf", "application/zip"))
+                        picker.launch(arrayOf("*/*"))  // Android has no agreed type for .pgn files
                         return true
                     }
                 }
                 loadUrl(Uri.parse("https://${WebViewAssetLoader.DEFAULT_DOMAIN}/chess/index.html").buildUpon()
-                    .appendQueryParameter("lesson", "/book/${book.id}/out/lesson.json")
-                    .appendQueryParameter("id", book.id)
-                    .appendQueryParameter("pages", "/book/${book.id}/pages/{nnnn}.jpg")
+                    .apply {
+                        if (book == null) appendQueryParameter("home", "1")
+                        else appendQueryParameter("lesson", "/book/${book.id}/out/lesson.json")
+                            .appendQueryParameter("id", book.id)
+                            .appendQueryParameter("pages", "/book/${book.id}/pages/{nnnn}.jpg")
+                    }
                     .appendQueryParameter("theme", if (dark) "dark" else "light")
                     .build().toString())
             }

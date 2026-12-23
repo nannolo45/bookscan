@@ -150,7 +150,7 @@ fun App(vm: BookViewModel = viewModel()) {
             is Screen.Pages -> vm.book(s.bookId)?.let { PagesScreen(vm, it) }
             is Screen.Digitizing -> DigitizeScreen(vm)
             is Screen.Result -> vm.book(s.bookId)?.let { ResultScreen(vm, it) }
-            is Screen.Board -> vm.book(s.bookId)?.let { BoardScreen(it) { vm.go(Screen.Result(it.id)) } }
+            is Screen.Board -> BoardScreen(s.bookId?.let { vm.book(it) }) { vm.go(s.bookId?.let { Screen.Result(it) } ?: Screen.Library) }
             Screen.Settings -> SettingsScreen(vm)
         }
     }
@@ -210,6 +210,7 @@ fun LibraryScreen(vm: BookViewModel) {
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Bookscan", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
+            TextButton({ vm.go(Screen.Board(null)) }) { Text("♞ Chess board") }
             IconButton({ vm.go(Screen.Settings) }) { Icon(Icons.Default.Settings, "Settings", tint = Ink) }
         }
         Text("Photograph a book page by page. Get a searchable PDF, editable text and every picture.",

@@ -140,7 +140,8 @@ export function tokenize(text, pieces = 'KQRBN') {
 
 // ---------- Game trees ----------
 let NID = 0;
-function mkNode(parent, san, fen, nags = []) {
+export const startIds = () => { NID = 0; };
+export function mkNode(parent, san, fen, nags = []) {
   return { id: ++NID, parent, san, fen, ply: parent ? parent.ply + 1 : 0, nags, comment: '', kids: [], main: false, refs: [] };
 }
 export function plyOfFen(fen) {
@@ -149,7 +150,7 @@ export function plyOfFen(fen) {
 }
 export function posKey(fen) { return fen.split(' ').slice(0, 4).join(' '); }
 
-function newGame(book, fen, title, chapter, extra = {}) {
+export function newGame(book, fen, title, chapter, extra = {}) {
   const root = mkNode(null, null, fen);
   root.ply = plyOfFen(fen);
   const g = { id: book.games.length, title: title || `Game ${book.games.length + 1}`, chapter, startFen: fen, root, nodes: [root], ...extra };
@@ -394,7 +395,11 @@ export function parseBook(blocks, opts = {}) {
     }
     commentTo(lastNode, cursor, text.length);
   }
-  // index positions
+  return indexBook(book);
+}
+
+// Look-up tables: which games reach a position, and each game's moves by id
+export function indexBook(book) {
   book.index = new Map();
   for (const gg of book.games) for (const n of gg.nodes) {
     const k = posKey(n.fen); if (!book.index.has(k)) book.index.set(k, []);
@@ -455,9 +460,15 @@ export function gameToPgn(g, meta = {}, withComments = true) {
   const h = [['Event', meta.book || '?'], ['Site', '?'], ['Date', '????.??.??'], ['Round', '?'], ['White', '?'], ['Black', '?'], ['Result', '*'], ['Annotator', meta.book || '?']];
   const m = g.title.match(/^\s*(?:\(?\d+\)?\s+)?([^-–—]+?)\s*[-–—]\s*([^,(]+)/);
   if (m) { h[4][1] = m[1].trim(); h[5][1] = m[2].trim(); }
+  if (g.tags) { // a game that came from a PGN keeps its own tags
+    for (const x of h) if (g.tags[x[0]] !== undefined) x[1] = g.tags[x[0]];
+    if (!g.tags.Annotator) h.pop();
+    for (const [k, v] of Object.entries(g.tags)) if (!h.some(x => x[0] === k) && !/^(FEN|SetUp)$/.test(k)) h.push([k, v]);
+  }
+  if (g.result) h[6][1] = g.result;
   const tags = h.map(([k, v]) => `[${k} "${String(v).replace(/"/g, "'")}"]`);
   if (g.startFen !== START) tags.push(`[SetUp "1"]`, `[FEN "${g.startFen}"]`);
-  tags.push(`[Chapter "${String(g.chapter).replace(/"/g, "'")}"]`);
+  if (!g.tags) tags.push(`[Chapter "${String(g.chapter).replace(/"/g, "'")}"]`);
   let body = '';
   const r = g.root;
   if (r.kids.length) {
@@ -470,7 +481,7 @@ export function gameToPgn(g, meta = {}, withComments = true) {
       void first;
     }
   }
-  return tags.join('\n') + '\n\n' + wrap(body + ' *') + '\n';
+  return tags.join('\n') + '\n\n' + wrap(`${withComments && r.comment ? `{${esc(r.comment)}} ` : ''}${body} ${g.result || '*'}`.trim()) + '\n';
 }
 function wrap(s) { const w = []; let line = ''; for (const t of s.split(' ')) { if ((line + ' ' + t).length > 79) { w.push(line); line = t; } else line = line ? line + ' ' + t : t; } if (line) w.push(line); return w.join('\n'); }
 export function bookToPgn(book, title) { return book.games.map(g => gameToPgn(g, { book: title })).join('\n'); }

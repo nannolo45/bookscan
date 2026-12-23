@@ -113,6 +113,9 @@ Claude reader; free OCR can't read piece symbols or diagrams. Then Bookscan also
 * writes `digital/lesson.json`, which **Study on a board** opens: click any move, analyse with Stockfish,
   train the book's exercises and lines, and export the games as PGN.
 
+**Chess board** on the first screen opens the same view without a scanned book, for your own PGN files
+(up to 1000 games each), EPUBs and PDFs. Games, variations, comments, `!`/`?` marks and start positions are kept.
+
 To correct a diagram, use **Proofread pages** on the desktop (this also fixes the PDF and EPUB) or
 **Change position** on the board. From the command line: `bookscan photos --reader claude-code --kind chess`.
 

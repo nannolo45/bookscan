@@ -182,6 +182,7 @@ function render() {
       <div class="toolbar">
         <button class="btn primary" onclick="newBook('folder')">${I.folder} New book from a folder of photos</button>
         <button class="btn" onclick="newBook('files')">${I.photos} New book from photos</button>
+        <button class="btn" title="Open PGN files and earlier chess books, analyse and train" onclick="openChess()">♞ Chess board</button>
       </div>
       <div class="label">Your books</div>
       ${S.books.length ? `<div class="grid-books">${S.books.map(b => `
@@ -511,6 +512,10 @@ function wireDrag() {
 async function rename() { const t = await ask('Rename book', view.book.title, 'Save'); if (t) { view.book = await api('PATCH', `/api/books/${view.book.id}`, {title:t}); render(); } }
 async function setLang(l) { view.book = await api('PATCH', `/api/books/${view.book.id}`, {lang:l}); }
 async function setKind(k) { view.book = await api('PATCH', `/api/books/${view.book.id}`, {kind:k}); render(); }
+function openChess() {
+  location.href = '/chess/index.html?' + new URLSearchParams({home: '1', back: '/', theme: document.documentElement.dataset.theme,
+    ...(S.settings.reader !== 'ocr' ? {claude: '1'} : {})});
+}
 function openBoard() {
   const b = view.book, q = new URLSearchParams({lesson: `/books/${b.id}/out/digital/lesson.json`, id: b.id,
     pages: `/api/books/${b.id}/page-image/{n}`, back: `/#book/${b.id}`, theme: document.documentElement.dataset.theme});
