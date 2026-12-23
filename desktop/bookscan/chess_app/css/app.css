@@ -336,3 +336,8 @@ label.check input{width:20px;height:20px;flex:none}
 #rep .repChapter .t{flex:0 0 56px}.repChapter .small{min-width:44px;text-align:right}
 .repChapter.off button,.repChapter.off .small{color:var(--muted)}.repChapter.off .t{opacity:.4}
 .repLimits label{display:flex;align-items:center;gap:8px;font-size:14px}
+.repGap{border-bottom:1px solid var(--line)}.repGap [data-gap]{flex:1;min-height:44px;padding:6px 0;border:0;background:none;text-align:left;font-size:14px;cursor:pointer;overflow-wrap:anywhere}
+.repGap .ghost{flex:none}
+.repGame{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line)}
+.repGame [data-game]{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding:8px 0;border:0;background:none;text-align:left;font-size:14px;cursor:pointer;overflow-wrap:anywhere}
+.repGame .ghost{flex:none}#repPane h4{margin:12px 0 2px}#repPane label.btn{margin-top:8px}

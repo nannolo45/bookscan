@@ -11,7 +11,7 @@ import { exportLibrary, importLibrary, isLibrary } from './library.js';
 import { openZip } from './zip.js';
 import { openLesson, moveProgress } from './lesson.js';
 import { commentKey } from './comments.js';
-import { readPgn, decodePgn, looksLikePgn, MAX_GAMES } from './pgn.js';
+import { splitPgn, readPgn, decodePgn, looksLikePgn, MAX_GAMES } from './pgn.js';
 import { batches, tidyBatches } from './tidy.js';
 import { listFiles, readFile, titleOf as fileTitle, isSame, MAX_SIZE } from './collection.js';
 import { RepView } from './repview.js';
@@ -79,13 +79,14 @@ function onBoardMove(orig, dest) {
 // ---------- repertoires ----------
 const reps = new RepView({
   S, $, esc, ls, toast, openDialog, closeDialog, getEngine, miniBoard, showView,
-  save: (...a) => platform.save(...a),
+  save: (...a) => platform.save(...a), keepAwake: on => platform.keepAwake(on),
   // a PGN file whose games go straight into a repertoire
   readGames: async f => {
     const title = f.name.replace(/\.(pgn|txt)$/i, ''), { book } = readPgn(decodePgn(new Uint8Array(await f.arrayBuffer())), title);
     if (!book.linked) throw new Error('There are no chess moves in it');
     return { title, games: book.games };
   },
+  splitGames: async f => splitPgn(decodePgn(new Uint8Array(await f.arrayBuffer()))).filter(g => g.moves.some(t => t.k === 'move')),
   openInBook: async (src, fen, san) => {
     const rec = src.book && await store.get(src.book).catch(() => null);
     if (!rec) return toast(`${src.title} is not on this device`);
@@ -259,6 +260,7 @@ function showView(v) {
   if (v !== 'study') setReading(false);
   $('#library').hidden = v !== 'library'; $('#study').hidden = v !== 'study'; $('#rep').hidden = v !== 'rep';
   $('#settingsBtn').hidden = v === 'library';
+  if (v !== 'rep') reps.stopCheck();
   if (engine) engine.stop();
   if (v === 'study') { $('#bookTitle').textContent = S.rec?.title || ''; reps.mark(S.node); if (S.node) analyse(); }
   if (v === 'library') { picked = null; S.fromRep = false; reps.quit(); $('#bookTitle').textContent = ''; renderLibrary(); showNas(); }

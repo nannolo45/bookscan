@@ -130,7 +130,8 @@ headings and paragraphs back. **Let Claude tidy the text** goes further: Claude 
 
 **Your repertoires** collect the openings you play. Go to a move in a book and tap **+ Repertoire** to add the line up to
 there, to its end, with its side lines, or the whole page, chapter or book. When two books give you different moves in the
-same position, your move stays and the new one waits under **To decide**. You can also play moves in on the board or add
+same position, your move stays and the new one waits under **To do**. There you also find the gaps, where you have no answer yet, and Stockfish can check your moves for
+mistakes. Open a PGN of your own games there to see where you left the repertoire, and what opponents played that it does not cover. You can also play moves in on the board or add
 a PGN file, and save a repertoire as PGN. Of several repertoires for one colour one is the main one; another can take its
 place for a while.
 
