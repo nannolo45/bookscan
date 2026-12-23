@@ -59,6 +59,15 @@ class Remote:
                                   "Your server is too old for PGN folders. Update it (recreate the container), then try again.") from e
             raise
 
+    def repertoires(self, method: str, rid: str = "", body: bytes | None = None) -> bytes:
+        """/api/repertoires of the server, passed on as it is."""
+        try:
+            return self._req(method, "/api/repertoires" + (f"/{rid}" if rid else ""), body, "application/json" if body else None, timeout=60)
+        except RemoteError as e:
+            if "answered 404" in str(e) and not rid:
+                raise RemoteError("Your server is too old to keep repertoires. Update it (recreate the container).") from e
+            raise
+
     def tidy(self, items: list[dict], reader: str) -> list[dict]:
         if not self.ping().get("tidy"):
             raise RemoteError("Your server is too old to tidy PGN files. Update it (recreate the container), then try again.")

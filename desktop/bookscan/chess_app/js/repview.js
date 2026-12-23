@@ -8,6 +8,7 @@ import { store } from './store.js';
 import * as R from './repertoire.js';
 import * as T from './schedule.js';
 import { checkGames, playersOf } from './games.js';
+import { syncAll } from './sync.js';
 import { RepTrainer } from './reptrain.js';
 import { OPENINGS } from '../lib/openings.js';
 
@@ -33,6 +34,7 @@ export class RepView {
       if (e.target.id === 'repAuto') { c.ls.set('repAuto', e.target.checked); if (e.target.checked && this.extra) this.addExtra(); } });
     $('#repList').addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
+      if (b.id === 'repSyncNow') return this.sync(true);
       if (b.id === 'repNew') return this.createDialog();
       if (b.id === 'repToday') return this.startTraining(this.nextToTrain().rep, 'library');
       this.open(b.dataset.id, 'library');
@@ -40,8 +42,41 @@ export class RepView {
     $('#repAdd').onclick = () => this.addDialog();
   }
   async load() { this.list = (await store.reps().catch(() => [])).filter(R.checkRep); for (const r of R.tidyReps(this.list)) await store.saveRep(r); this.recs = new Map((await store.trainings().catch(() => [])).filter(T.checkRecord).map(r => [r.id, r])); if (this.rep) this.rep = this.list.find(r => r.id === this.rep.id) || null; }
-  async save(...reps) { try { for (const r of reps) await store.saveRep(r); } catch (err) { this.c.toast('Your repertoire could not be saved: ' + (err?.message || err), 6000); } }
+  // every change goes through here, so that sync.js sees it by its time
+  async save(...reps) { const now = Date.now(); for (const r of reps) r.updated = now; try { for (const r of reps) await store.saveRep(r); } catch (err) { this.c.toast('Your repertoire could not be saved: ' + (err?.message || err), 6000); } }
   saveColor(rep) { return this.save(...this.list.filter(r => r.color === rep.color)); }
+
+  // ---------- in step with the server ----------
+  // Quietly, whenever the library is shown. Without a server or a connection nothing is lost: the next time catches up.
+  async sync(asked) {
+    const { sync, ls } = this.c; if (!sync || this.syncing) return;
+    this.syncing = true; if (asked) { this.synced = 'Comparing with your NAS…'; this.renderSync(); }
+    try {
+      const r = await syncAll({ remote: sync, state: ls.get('syncState', null), local: {
+        ids: () => this.list.map(x => x.id),
+        get: id => { const rep = this.list.find(x => x.id === id); return rep ? { rep, rec: this.recs.get(id) } : null; },
+        set: (rep, rec) => {
+          const i = this.list.findIndex(x => x.id === rep.id); if (i < 0) this.list.push(rep); else this.list[i] = rep;
+          store.saveRep(rep); if (rec) { this.recs.set(rep.id, rec); store.saveTraining(rec); }
+        },
+        drop: id => { this.list = this.list.filter(x => x.id !== id); this.recs.delete(id); store.delRep(id); },
+        busy: id => this.rep?.id === id && !this.c.$('#rep').hidden      // open on the board: later
+      } });
+      this.hasServer = !!r;
+      if (r) {
+        ls.set('syncState', r.state);
+        for (const x of R.tidyReps(this.list)) await store.saveRep(x);
+        if (this.rep) this.rep = this.list.find(x => x.id === this.rep.id) || null;
+        this.synced = `In step with your NAS, ${new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}.`;
+        if (r.got && !this.c.$('#library').hidden) this.renderList();
+      }
+    } catch (err) { if (this.hasServer || ls.get('syncState', null) || asked || /too old/.test(err?.message)) this.synced = `Not in step with your NAS: ${err?.message || err}`; }
+    this.syncing = false; this.renderSync();
+  }
+  renderSync() {
+    const p = this.c.$('#repSync'); if (!p) return;
+    p.hidden = !this.synced; p.innerHTML = this.synced ? `${this.c.esc(this.synced)} <button type="button" class="link" id="repSyncNow">Compare now</button>` : '';
+  }
 
   // ---------- training ----------
   get limits() { return { ...T.LIMITS, ...this.c.ls.get('trainLimits', {}) }; }
@@ -94,7 +129,8 @@ export class RepView {
     $('#repList').innerHTML = `<div class="shelfHead"><h2>Your repertoires</h2><button id="repNew" class="btn" type="button">New</button></div>${next ? `<button id="repToday" class="btn primary" type="button">Train today's moves</button>` : ''}` + (l.length ? `<div class="books">${l.map(r => {
       const s = R.statsOf(r), t = r.active && this.todayFor(r), n = t ? t.due.length + t.fresh.length : 0, role = r.active ? (r.home ? 'Main' : 'Main for now') : r.home ? 'Main, set aside for now' : 'Secondary';
       return `<div class="book"><button type="button" class="bookOpen" data-id="${esc(r.id)}">${king(r)}<span class="bookText"><b>${esc(r.name)}</b><small>${role} · ${s.mine} of your moves</small>${n ? `<small class="todo">${n} to train today</small>` : ''}${s.open ? `<small class="warn">${s.open} to decide</small>` : ''}</span></button></div>`;
-    }).join('')}</div>` : '<p class="muted small">The openings you play, collected from your books. Open a book, go to a move and tap <b>+ Repertoire</b>.</p>');
+    }).join('')}</div>` : '<p class="muted small">The openings you play, collected from your books. Open a book, go to a move and tap <b>+ Repertoire</b>.</p>') + '<p id="repSync" class="muted small" hidden></p>';
+    this.renderSync();
   }
   freeName(color) { const base = color === 'white' ? 'White' : 'Black'; let n = 1, name = base; while (this.list.some(r => r.name === name)) name = `${base} ${++n}`; return name; }
   async create(name, color) {

@@ -558,6 +558,23 @@ def pgn_collection():
     return app.response_class(data, mimetype="application/x-chess-pgn" if file else "application/json")
 
 
+@app.get("/api/repertoires")
+@app.get("/api/repertoires/<rid>")
+@app.put("/api/repertoires/<rid>")
+def repertoires(rid: str = ""):
+    """The repertoires on the server (NAS), if one is set, so that this computer stays in step with the phone."""
+    s = settings()
+    if not s["server_url"] or not s["token"]:
+        return (jsonify(error="No server is set"), 404) if rid else jsonify(server=False)
+    if rid and not (rid.isascii() and rid.isalnum()):
+        return jsonify(error="Not a repertoire"), 400
+    try:
+        data = Remote(s["server_url"], s["token"]).repertoires(request.method, rid, request.get_data() if request.method == "PUT" else None)
+    except Exception as e:
+        return jsonify(error=str(e)[:200]), 502
+    return app.response_class(data, mimetype="application/json")
+
+
 @app.post("/api/tidy")
 def tidy():
     """The board view's "Tidy the text with Claude": some comments of a PGN, laid out again."""

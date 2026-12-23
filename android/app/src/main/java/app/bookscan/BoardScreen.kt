@@ -19,16 +19,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewAssetLoader
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
 /** The board view ([boardPage]) showing one scanned chess book, or without one its own library, where PGN files are opened. */
 @Composable
-fun BoardScreen(book: Book?, tidy: (suspend (String) -> String)?, pgns: ((String) -> ByteArray)?, onClose: () -> Unit) {
+fun BoardScreen(book: Book?, tidy: (suspend (String) -> String)?, pgns: ((String) -> ByteArray)?, send: ((String, String) -> String)?, onClose: () -> Unit) {
     val dark = LocalPalette.current.paper.luminance() < 0.5f
     var pick by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -61,6 +58,7 @@ fun BoardScreen(book: Book?, tidy: (suspend (String) -> String)?, pgns: ((String
             }.apply {
                 page = this
                 addJavascriptInterface(ClaudeTidy(this, scope, tidy), "BookscanTidy")
+                addJavascriptInterface(BoardSync(this, scope) { path, json -> send?.invoke(path, json) }, "BookscanSync")
                 openBoard()
             }
         },
@@ -68,7 +66,7 @@ fun BoardScreen(book: Book?, tidy: (suspend (String) -> String)?, pgns: ((String
     )
 }
 
-/** The PGN folder on the paired server, for the page's requests. */
+/** The PGN folder and the repertoires on the paired server, for the page's requests. */
 private fun fromServer(url: Uri, pgns: ((String) -> ByteArray)?): ByteArray {
     if (pgns == null) return """{"server":false,"folder":false,"files":[]}""".toByteArray()
     return try {
@@ -80,11 +78,8 @@ private fun fromServer(url: Uri, pgns: ((String) -> ByteArray)?): ByteArray {
 class ClaudeTidy(private val page: WebView, private val scope: CoroutineScope, private val tidyWith: (suspend (String) -> String)?) {
     @JavascriptInterface
     fun tidy(id: Int, json: String) {
-        scope.launch {  // on the main thread, and gone with the screen
-            val (ok, text) = try {
-                true to (tidyWith ?: throw IOException("Pair with your server and choose a Claude reader first."))(json)
-            } catch (e: CancellationException) { throw e } catch (e: Exception) { false to (e.message ?: "No answer") }
-            page.evaluateJavascript("bookscanAnswer($id, $ok, ${JSONObject.quote(text)})", null)
+        scope.answerPage(page, id) {
+            (tidyWith ?: throw IOException("Pair with your server and choose a Claude reader first."))(json)
         }
     }
 }

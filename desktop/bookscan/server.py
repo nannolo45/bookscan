@@ -32,7 +32,7 @@ from urllib.parse import quote
 
 from flask import Response, Flask, abort, jsonify, request, send_file
 
-from . import __version__, pgns
+from . import __version__, pgns, repertoires
 from .pipeline import choose_engine
 from .pipeline import Job, run
 from .preprocess import PrepOptions
@@ -219,6 +219,25 @@ def pgn_file():
     if not f:
         return jsonify(error="This file is no longer in the PGN folder."), 404
     return send_file(f, mimetype="application/x-chess-pgn")
+
+
+@app.get("/api/repertoires")
+def repertoire_list():
+    return jsonify(repertoires.listing())
+
+
+@app.get("/api/repertoires/<rid>")
+def repertoire(rid: str):
+    data = repertoires.get(rid)
+    return jsonify(data) if data else (jsonify(error="This repertoire is no longer on the server."), 404)
+
+
+@app.put("/api/repertoires/<rid>")
+def save_repertoire(rid: str):
+    try:
+        return jsonify(repertoires.put(rid, request.get_json(silent=True) or {}))
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
 
 
 @app.post("/api/tidy")

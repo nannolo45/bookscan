@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The token of the reader's server stays on this phone. (Android 11 and older) -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="nas.xml" />
+</full-backup-content>

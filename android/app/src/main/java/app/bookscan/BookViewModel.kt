@@ -71,6 +71,14 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
         return { client.pgns(it) }
     }
 
+    /** For the board view: keeps repertoires on the paired server, or null without one. */
+    fun repertoires(): ((String, String) -> String)? {
+        val s = _settings.value
+        if (s.serverUrl.isBlank() || s.token.isBlank()) return null
+        val client = ServerClient(s.serverUrl, s.token, s.reader, s.awayUrl)
+        return { path, json -> client.put(path, json) }
+    }
+
     /** For the board view: lets Claude tidy PGN comments, or null without a paired server and a Claude reader. */
     fun pgnTidier(): (suspend (String) -> String)? {
         val s = _settings.value

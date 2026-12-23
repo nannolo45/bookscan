@@ -79,6 +79,7 @@ function onBoardMove(orig, dest) {
 // ---------- repertoires ----------
 const reps = new RepView({
   S, $, esc, ls, toast, openDialog, closeDialog, getEngine, miniBoard, showView,
+  sync: platform.sync,
   save: (...a) => platform.save(...a), keepAwake: on => platform.keepAwake(on),
   // a PGN file whose games go straight into a repertoire
   readGames: async f => {
@@ -263,7 +264,7 @@ function showView(v) {
   if (v !== 'rep') reps.stopCheck();
   if (engine) engine.stop();
   if (v === 'study') { $('#bookTitle').textContent = S.rec?.title || ''; reps.mark(S.node); if (S.node) analyse(); }
-  if (v === 'library') { picked = null; S.fromRep = false; reps.quit(); $('#bookTitle').textContent = ''; renderLibrary(); showNas(); }
+  if (v === 'library') { picked = null; S.fromRep = false; reps.quit(); $('#bookTitle').textContent = ''; renderLibrary().then(() => reps.sync()); showNas(); }
   ls.set('view', v);
 }
 $('#homeBtn').onclick = () => showView('library');
@@ -536,6 +537,22 @@ if (platform.app) {
   $('#aboutText').textContent = `${app.name} ${app.version}. Everything works offline, and your books stay on this phone.`;
   $('#aboutSource').textContent = app.source;
   $('#shareApp').onclick = () => app.share();
+  // Optional: a Bookscan server, for its PGN folder and to keep repertoires in step with other devices
+  $('#nas').hidden = false; $('#nasForm').hidden = !!app.nas; $('#nasOff').hidden = !app.nas;
+  $('#nas summary').textContent = app.nas ? 'Your NAS is connected' : 'Connect your NAS';
+  $('#nasText').textContent = app.nas ? `${app.nas}. Its PGN files are in your books, and your repertoires and training stay in step with the other devices that use it. Everything also works without a connection.`
+    : 'Not needed, everything works on this phone alone. If you run the Bookscan server on a NAS, its PGN folder can appear here, and your repertoires and training stay in step between your devices. Scan the QR code of the server with the camera app, or type the address and the token.';
+  const connect = async (url, token) => {
+    const b = $('#nasForm [type=submit]'); b.disabled = true; b.textContent = 'Connecting…';
+    try { await app.connect(url, token); ls.set('nasFiles', null); location.reload(); }
+    catch (err) { failedDialog('Not connected', err); }
+    b.disabled = false; b.textContent = 'Connect';
+  };
+  $('#nasForm').onsubmit = e => { e.preventDefault(); connect($('#nasUrl').value, $('#nasToken').value); };
+  $('#nasOff').onclick = e => {
+    if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to disconnect. Your books and repertoires stay here.'; return; }
+    app.disconnect(); ls.set('nasFiles', null); location.reload();
+  };
   let asked = false;
   $('#updCheck').onclick = () => { asked = true; app.check(); };
   $('#updGo').onclick = () => { asked = true; app.install(); };
@@ -550,6 +567,12 @@ if (platform.app) {
   };
   // Files another app hands over ("Open with", "Share")
   self.chessIncoming = async () => {
+    const link = self.ChessApp.pairingLink();
+    if (link) {
+      const url = new URL(link).searchParams.get('url') || '';
+      openDialog(`<h2>Connect this server?</h2><p><b>${esc(url)}</b></p><p class="muted small">${app.nas ? `It takes the place of ${esc(app.nas)}. ` : ''}Only connect a server of your own: your repertoires and training are copied to it.</p><div class="row"><button id="nasYes" class="btn primary" type="button">Connect</button><button class="btn" data-close type="button">Cancel</button></div>`);
+      $('#nasYes').onclick = () => { closeDialog(); connect(link, ''); };
+    }
     for (const f of JSON.parse(self.ChessApp.incoming())) {
       try {
         const r = await fetch(f.url); if (!r.ok) throw new Error('The other app did not hand it over.');

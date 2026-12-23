@@ -79,6 +79,15 @@
           <input id="importLib" type="file" accept=".zip,application/zip" hidden>
         </div>
       </details>
+      <details class="more" id="nas" hidden><summary>Connect your NAS</summary>
+        <p id="nasText" class="muted small"></p>
+        <form id="nasForm">
+          <input id="nasUrl" type="text" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="Address, such as 192.168.1.20:8765" aria-label="Address of your server">
+          <input id="nasToken" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="Token" aria-label="Token">
+          <div class="row"><button class="btn primary" type="submit">Connect</button></div>
+        </form>
+        <div class="row"><button id="nasOff" class="btn" type="button">Disconnect</button></div>
+      </details>
       <details class="more" id="about" hidden><summary>About this app</summary>
         <p id="aboutText" class="small"></p>
         <div class="row"><button id="updCheck" class="btn" type="button">Look for an update</button><button id="shareApp" class="btn" type="button">Share this app</button></div>

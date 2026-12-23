@@ -10,6 +10,7 @@
     return a;
   };
   const nas = { where: 'your NAS', tag: 'NAS', away: true };
+  const repertoires = id => fetch('/api/repertoires' + (id ? '/' + id : ''), { cache: 'no-store' }).then(answer);
   if (self.BookscanHost) {
     const host = self.BookscanHost;
     // Phone: a WebView can't save a file from a page, so the app does (and opens the share sheet).
@@ -19,7 +20,7 @@
     self.bookscanAnswer = (id, ok, text) => {
       const w = waiting.get(id); waiting.delete(id); if (!w) return;
       if (!ok) return w.no(new Error(text));
-      try { w.yes(JSON.parse(text).comments); } catch { w.no(new Error('The server gave no usable answer.')); }
+      try { w.yes(JSON.parse(text)); } catch { w.no(new Error('The server gave no usable answer.')); }
     };
     // A file goes over in pieces: one call can't carry a whole library.
     const saveStream = async (name, mime) => {
@@ -42,18 +43,19 @@
         }
       };
     };
+    const call = f => new Promise((yes, no) => { const id = ++n; waiting.set(id, { yes, no }); f(id); });
     const app = self.ChessApp;      // only in the chess app
+    const info = app && JSON.parse(app.info());
     self.CBL_CONFIG = {
       inBookscan: !app,
-      source: app ? { where: 'your folder', tag: 'Folder', choose: () => app.chooseFolder() } : nas,
-      app: app && { ...JSON.parse(app.info()), share: () => app.share(), check: () => app.check(), install: () => app.install() },
+      source: app && !info.nas ? { where: 'your folder', tag: 'Folder', choose: () => app.chooseFolder() } : nas,
+      app: app && { ...info, connect: (url, token) => call(id => app.connect(id, url, token)), disconnect: () => app.disconnect(), share: () => app.share(), check: () => app.check(), install: () => app.install() },
       keepAwake: on => host.keepAwake(on),
       saveStream,
       save: async (name, data, mime) => { const to = await saveStream(name, mime); to.write(new Uint8Array(await new Blob([data]).arrayBuffer())); to.close(); },
-      tidy: claude && (comments => new Promise((yes, no) => {
-        const id = ++n; waiting.set(id, { yes, no });
-        self.BookscanTidy.tidy(id, JSON.stringify({ comments }));
-      }))
+      tidy: claude && (comments => call(id => self.BookscanTidy.tidy(id, JSON.stringify({ comments }))).then(a => a.comments)),
+      // the page can only ask for things; what it sends goes through the app
+      sync: { list: () => repertoires(), get: repertoires, put: (id, data) => call(k => self.BookscanSync.put(k, id, JSON.stringify(data))) }
     };
   } else {
     // In a plain browser tab, Bookscan quits once no page checks in any more.
@@ -62,6 +64,7 @@
     self.CBL_CONFIG = {
       inBookscan: true,
       source: nas,
+      sync: { list: () => repertoires(), get: repertoires, put: (id, data) => fetch('/api/repertoires/' + id, { method: 'PUT', body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } }).then(answer) },
       readDiagram: claude && (blob => fetch('/api/read-diagram', { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream' } }).then(answer)),
       tidy: claude && (comments => fetch('/api/tidy', { method: 'POST', body: JSON.stringify({ comments }), headers: { 'Content-Type': 'application/json' } }).then(answer).then(a => a.comments))
     };

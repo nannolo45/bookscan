@@ -24,8 +24,10 @@ import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import app.bookscan.BoardSync
 import app.bookscan.StreamPathHandler
 import app.bookscan.Updater
+import app.bookscan.answerPage
 import app.bookscan.boardPage
 import app.bookscan.openBoard
 import kotlinx.coroutines.launch
@@ -38,11 +40,13 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var page: WebView
     private lateinit var folder: PgnFolder
+    private lateinit var nas: Nas
     private var pick: ValueCallback<Array<Uri>>? = null
 
     // Files handed over by other apps. The page asks for them (chessIncoming) and then fetches them by number.
     private val incoming = ArrayList<Incoming>()
     private var asked = 0
+    private var pairing: String? = null        // a pairing link the page has not asked for yet
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         pick?.onReceiveValue(uris.toTypedArray()); pick = null
@@ -58,16 +62,18 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT))
         super.onCreate(state)
         folder = PgnFolder(applicationContext)
+        nas = Nas(applicationContext)
         if (state == null) receive(intent)
         val query = mapOf("theme" to if (dark) "dark" else "light")
         val files = StreamPathHandler { n -> synchronized(incoming) { incoming.getOrNull(n.toInt()) }?.let { contentResolver.openInputStream(it.uri) } }
-        page = boardPage(this, query, folder::answer, mapOf("/incoming/" to files), onCrash = ::reopen) { callback ->
+        page = boardPage(this, query, ::answer, mapOf("/incoming/" to files), onCrash = ::reopen) { callback ->
             pick?.onReceiveValue(null)
             pick = callback
             picker.launch(arrayOf("*/*"))  // Android has no agreed type for .pgn files
         }
         page.setBackgroundColor(paper)
         page.addJavascriptInterface(Host(), "ChessApp")
+        page.addJavascriptInterface(BoardSync(page, lifecycleScope, nas::put), "BookscanSync")
 
         val top = View(this).apply { setBackgroundColor(band) }
         val root = LinearLayout(this).apply {
@@ -111,10 +117,19 @@ class MainActivity : ComponentActivity() {
         if (crashes.size > 3) finish() else recreate()
     }
 
+    /** The page's questions for PGN files and repertoires: the NAS answers them if one is connected, or else the chosen folder. */
+    private fun answer(url: Uri): ByteArray = when {
+        nas.address != null -> nas.get(url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: ""))
+        url.path.orEmpty().startsWith("/api/pgns") -> folder.answer(url)
+        else -> """{"server":false}""".toByteArray()
+    }
+
     private fun js(code: String) = page.evaluateJavascript(code, null)
 
     /** Takes note of the files in an "Open with" or "Share". Only what other apps offer, never a path of our own. */
     private fun receive(intent: Intent): Boolean {
+        val link = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW && it.scheme == "bookscan" && it.host == "pair" }
+        if (link != null) { synchronized(incoming) { pairing = link.toString() }; return true }
         val uris = when (intent.action) {
             Intent.ACTION_VIEW -> listOfNotNull(intent.data)
             Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
@@ -149,11 +164,11 @@ class MainActivity : ComponentActivity() {
         private var release: Updater.Release? = null
 
         @JavascriptInterface
-        fun info(): String = JSONObject().put("name", Updater.app.name).put("version", Updater.app.versionName)
+        fun info(): String = JSONObject().put("name", Updater.app.name).put("version", Updater.app.versionName).put("nas", nas.address)
             .put("source", "github.com/${Updater.app.repo}").toString()
 
         @JavascriptInterface
-        fun hasIncoming(): Boolean = synchronized(incoming) { asked < incoming.size }
+        fun hasIncoming(): Boolean = synchronized(incoming) { asked < incoming.size || pairing != null }
 
         @JavascriptInterface
         fun incoming(): String = synchronized(incoming) {
@@ -165,6 +180,16 @@ class MainActivity : ComponentActivity() {
             }
             list.toString()
         }
+
+        /** The link of a server's QR code this app was opened with, once. The page asks before it connects. */
+        @JavascriptInterface
+        fun pairingLink(): String? = synchronized(incoming) { pairing.also { pairing = null } }
+
+        @JavascriptInterface
+        fun connect(call: Int, url: String, token: String) { lifecycleScope.answerPage(page, call) { nas.connect(url, token); "{}" } }
+
+        @JavascriptInterface
+        fun disconnect() = nas.disconnect()
 
         @JavascriptInterface
         fun chooseFolder() = runOnUiThread { folderPicker.launch(null) }

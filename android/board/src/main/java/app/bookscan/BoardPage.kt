@@ -57,7 +57,7 @@ fun boardPage(
         settings.domStorageEnabled = true
         webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                if (request.url.host == WebViewAssetLoader.DEFAULT_DOMAIN && request.url.path?.startsWith("/api/pgns") == true)
+                if (request.url.host == WebViewAssetLoader.DEFAULT_DOMAIN && request.url.path.orEmpty().let { it.startsWith("/api/pgns") || it.startsWith("/api/repertoires") })
                     answerPgns(request.url, pgns)
                 else loader.shouldInterceptRequest(request.url)
             // The page only ever shows its own files.
@@ -87,7 +87,7 @@ private fun answerPgns(url: Uri, pgns: (Uri) -> ByteArray): WebResourceResponse 
     fun answer(code: Int, reason: String, type: String, body: ByteArray) =
         WebResourceResponse(type, "utf-8", code, reason, mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(body))
     return try {
-        answer(200, "OK", if (url.path == "/api/pgns") "application/json" else "application/octet-stream", pgns(url))
+        answer(200, "OK", if (url.path != "/api/pgns/file") "application/json" else "application/octet-stream", pgns(url))
     } catch (e: Exception) {
         answer(502, "Bad Gateway", "application/json", JSONObject().put("error", e.message ?: "No answer").toString().toByteArray())
     }
