@@ -44,11 +44,11 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
-    packaging { jniLibs { useLegacyPackaging = true } }      // Stockfish is a program: it has to be a file on the phone
 }
 
 dependencies {
-    implementation(project(":board"))  // the chess board and self-updating, shared with the chess app
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

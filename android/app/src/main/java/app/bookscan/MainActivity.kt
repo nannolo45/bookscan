@@ -1,6 +1,7 @@
 package app.bookscan
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -20,6 +21,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -145,11 +147,10 @@ fun App(vm: BookViewModel = viewModel()) {
             is Screen.Pages -> vm.book(s.bookId)?.let { PagesScreen(vm, it) }
             is Screen.Digitizing -> DigitizeScreen(vm)
             is Screen.Result -> vm.book(s.bookId)?.let { ResultScreen(vm, it) }
-            is Screen.Board -> BoardScreen(s.bookId?.let { vm.book(it) }, vm.pgnTidier(), vm.pgnFolder(), vm.repertoires()) { vm.go(s.bookId?.let { Screen.Result(it) } ?: Screen.Library) }
             Screen.Settings -> SettingsScreen(vm)
         }
     }
-    if (screen != Screen.Library && screen !is Screen.Digitizing && screen !is Screen.Board) BackHandler { vm.go(Screen.Library) }
+    if (screen != Screen.Library && screen !is Screen.Digitizing) BackHandler { vm.go(Screen.Library) }
     error?.let {
         AlertDialog(onDismissRequest = vm::dismissError, confirmButton = { TextButton(vm::dismissError) { Text("OK") } },
             title = { Text("Something went wrong") }, text = { Text(it) })
@@ -205,7 +206,6 @@ fun LibraryScreen(vm: BookViewModel) {
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Bookscan", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
-            TextButton({ vm.go(Screen.Board(null)) }) { Text("♞ Chess board") }
             IconButton({ vm.go(Screen.Settings) }) { Icon(Icons.Default.Settings, "Settings", tint = Ink) }
         }
         Text("Photograph a book page by page. Get a searchable PDF, editable text and every picture.",
@@ -445,7 +445,8 @@ fun ResultScreen(vm: BookViewModel, book: Book) {
     val out = book.outDir
     val files = remember(book) { out.listFiles()?.toList().orEmpty() }
     fun find(ext: String) = files.firstOrNull { it.name.endsWith(ext) && !it.name.startsWith("page_") && !it.name.startsWith("book.")
-        && !it.name.endsWith("(reference sheet).pdf") }
+        && !it.name.endsWith("(reference sheet).pdf") && !it.name.endsWith("(Chess Books).zip") }
+    val chessFile = book.chessFile
     val sheetPdf = files.firstOrNull { it.name.endsWith("(reference sheet).pdf") }
     var showVersions by remember { mutableStateOf(false) }
     if (showVersions) VersionsDialog(book) { showVersions = false }
@@ -492,7 +493,7 @@ fun ResultScreen(vm: BookViewModel, book: Book) {
         Column(Modifier.fillMaxWidth().background(CardBg).padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Export", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                TextButton({ saveAllToDownloads(context, book, listOfNotNull(find(".pdf"), find(".epub"), find(".zip"), sheetPdf)) }) {
+                TextButton({ saveAllToDownloads(context, book, listOfNotNull(find(".pdf"), find(".epub"), find(".zip"), sheetPdf, chessFile)) }) {
                     Text("Save all to Downloads")
                 }
             }
@@ -501,8 +502,8 @@ fun ResultScreen(vm: BookViewModel, book: Book) {
                 ExportButton("EPUB", "e-reader", Modifier.weight(1f)) { find(".epub")?.let { share(context, it) } }
                 ExportButton("HTML", "+ images", Modifier.weight(1f)) { find(".zip")?.let { share(context, it) } }
             }
-            if (book.lesson.exists()) Button({ vm.go(Screen.Board(book.id)) }, Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp),
-                shape = RoundedCornerShape(14.dp)) { Text("Study on a board", fontSize = 16.sp) }
+            if (chessFile != null) Button({ openInChessBooks(context, chessFile) }, Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp),
+                shape = RoundedCornerShape(14.dp)) { Text("Open in Chess Books", fontSize = 16.sp) }
             if (report != null) TextButton({ showReport = true }, Modifier.fillMaxWidth()) {
                 Text(when (report.issuePages) {
                     0 -> "Report: no problems"
@@ -592,7 +593,25 @@ private fun mimeOf(f: File) = when (f.extension.lowercase()) {
     "pdf" -> "application/pdf"; "epub" -> "application/epub+zip"; "zip" -> "application/zip"; "md" -> "text/markdown"; else -> "*/*"
 }
 
-fun share(context: Context, file: File) = shareFile(context, file, mimeOf(file))
+fun share(context: Context, file: File) {
+    val send = Intent(Intent.ACTION_SEND).setType(mimeOf(file)).putExtra(Intent.EXTRA_STREAM, uriOf(context, file))
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(Intent.createChooser(send, "Share ${file.name}"))
+}
+
+private fun uriOf(context: Context, file: File) = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+
+/** Hands a scanned chess book to the Chess Books app, or without that app offers the file to share. */
+fun openInChessBooks(context: Context, file: File) {
+    val open = Intent(Intent.ACTION_VIEW).setDataAndType(uriOf(context, file), mimeOf(file)).setPackage("app.chessbooks")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    try {
+        context.startActivity(open)
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, "Chess Books is not on this phone. Send the file to a phone that has it.", Toast.LENGTH_LONG).show()
+        share(context, file)
+    }
+}
 
 fun saveAllToDownloads(context: Context, book: Book, files: List<File>) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {

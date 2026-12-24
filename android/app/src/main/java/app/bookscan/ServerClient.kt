@@ -48,34 +48,6 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
         (if (j.optBoolean("ok")) "✓ " else "✗ ") + j.optString("message")
     }
 
-    /** The PGN folder of the server: its list (/api/pgns) or one file (/api/pgns/file?path=…). */
-    fun pgns(pathAndQuery: String): ByteArray = try {
-        request("GET", pathAndQuery, timeout = 60_000)
-    } catch (e: IOException) {
-        if (e.message?.contains("answered 404") != true) throw e
-        throw IOException(if (pathAndQuery.startsWith("/api/pgns/file")) "This file is no longer in the PGN folder."
-            else if (pathAndQuery == "/api/repertoires") "Your server is too old to keep repertoires. Recreate its container to update it."
-            else if (pathAndQuery.startsWith("/api/repertoires")) "The server does not have this any more."
-            else "Your server is too old for PGN folders. Recreate its container to update it.")
-    }
-
-    /** Chess repertoires the server keeps for all devices (js/sync.js in the board view). */
-    fun put(path: String, json: String): String = request("PUT", path, json.toByteArray(), "application/json", timeout = 60_000).decodeToString()
-
-    /** Claude on the server restores the layout of some PGN comments. Both sides are JSON, see /api/tidy. */
-    suspend fun tidy(json: String): String = withContext(Dispatchers.IO) {
-        val body = JSONObject(json).put("reader", reader).toString().toByteArray()
-        try {
-            request("POST", "/api/tidy", body, "application/json", timeout = 660_000).decodeToString()
-        } catch (e: IOException) {
-            if (e.message?.contains("answered 404") == true)
-                throw IOException("Your server is too old to tidy PGN files. Recreate its container to update it.")
-            if (e.message?.contains("answered 502") == true)
-                throw IOException("Claude on the server gave no answer. Check it in Settings › Reading the words.")
-            throw e
-        }
-    }
-
     suspend fun digitize(book: Book, onProgress: (Progress) -> Unit) = withContext(Dispatchers.IO) {
         val pages = book.pages()
         require(pages.isNotEmpty()) { "This book has no pages yet." }
@@ -154,16 +126,16 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
         onProgress(Progress(2, pages.size, pages.size, "Downloading your book"))
         val safe = book.title.replace(Regex("[^\\w\\- ]"), "").trim().ifEmpty { "Book" }
         val results = mutableListOf<File>()
+        out.listFiles { f -> f.name.endsWith("(Chess Books).zip") }?.forEach { it.delete() }
         for ((kind, name) in listOf("pdf" to "$safe.pdf", "epub" to "$safe.epub", "zip" to "$safe (text and images).zip",
-                "sheet" to "$safe (reference sheet).pdf")) {
+                "sheet" to "$safe (reference sheet).pdf", "chess" to "$safe (Chess Books).zip")) {
             val f = File(out, name)
             f.delete()  // an old file must not pass for this run's
             runCatching { download("/api/jobs/$jobId/files/$kind", f) }.onSuccess { results += f }
         }
         // Unpack the text and images so the app can show them.
-        book.lesson.delete()  // old ones must not pass for this run's
-        book.report.delete()
-        results.firstOrNull { it.extension == "zip" }?.let { unzip(it, out) }
+        book.report.delete()  // an old one must not pass for this run's
+        results.firstOrNull { it.name.endsWith("(text and images).zip") }?.let { unzip(it, out) }
         runCatching { request("DELETE", "/api/jobs/$jobId") }
         jobFile.delete()
         results

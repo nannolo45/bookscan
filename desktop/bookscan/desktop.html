@@ -182,14 +182,13 @@ function render() {
       <div class="toolbar">
         <button class="btn primary" onclick="newBook('folder')">${I.folder} New book from a folder of photos</button>
         <button class="btn" onclick="newBook('files')">${I.photos} New book from photos</button>
-        <button class="btn" title="Open PGN files and earlier chess books, analyse and train" onclick="openChess()">♞ Chess board</button>
       </div>
       <div class="label">Your books</div>
       ${S.books.length ? `<div class="grid-books">${S.books.map(b => `
         <button class="card book" onclick="openBook('${b.id}')">
           <span class="cover" style="${b.pages.length ? `background-image:url('/api/books/${b.id}/thumb/${b.pages[0]}')` : ''}"></span>
           <span><b>${esc(b.title)}</b><span class="muted">${b.pages.length} pages · ${b.running ? 'Digitizing…' : b.done ? 'Ready to read' : 'Not digitized yet'}</span>
-          ${b.done ? `<span class="tags">${Object.keys(b.files).filter(k => !['md', 'pages', 'lesson', 'report'].includes(k)).map(k => `<span class="tag">${k.toUpperCase()}</span>`).join('')}</span>` : ''}</span>
+          ${b.done ? `<span class="tags">${Object.keys(b.files).filter(k => !['md', 'pages', 'report'].includes(k)).map(k => `<span class="tag">${k.toUpperCase()}</span>`).join('')}</span>` : ''}</span>
         </button>`).join('')}</div>` : `<div class="card empty">No books yet. Start with the button above.</div>`}
       <p class="muted" style="margin-top:28px">Books are kept in ${esc(S.folder)}</p>`;
   } else if (v.name === 'book') {
@@ -214,7 +213,7 @@ function render() {
       </div>
       ${b.kind === 'chess' ? `<p class="${b.reader === 'ocr' ? 'bad' : 'muted'}">${b.reader === 'ocr'
         ? 'Free OCR can\'t read chess diagrams or piece symbols. Choose a Claude reader for this book.'
-        : 'Moves and diagrams are read as chess, and you can play through the book on a board. Every diagram is read twice, so this takes longer.'}</p>` : ''}
+        : 'Moves and diagrams are read as chess, and you also get a file for the Chess Books app, to play through the book on a board. Every diagram is read twice, so this takes longer.'}</p>` : ''}
       <div class="muted" id="uploadStatus"></div>
       ${b.pages.length ? `<div class="pages" id="pages">${b.pages.map((p, i) => `
         <div class="page" draggable="true" data-name="${p}">
@@ -260,8 +259,8 @@ function render() {
           ? (f.html ? `<iframe src="${base}${encodeURI(f.html)}" title="Digital book"></iframe>` : '<div class="empty">No text version.</div>')
           : `<div class="scroll">${b.pages.map(p => `<img loading="lazy" src="/api/books/${b.id}/thumb/${p}" alt="">`).join('')}</div>`}</div>
         <div class="card export">
-          ${f.lesson ? `<button class="btn primary" onclick="openBoard()">Study on a board</button>
-          <span class="muted">Click any move to see it, ask Stockfish, train the exercises or copy the games as PGN.</span><hr class="sep">` : ''}
+          ${f.chess ? `${dl('chess', 'Chess Books', '.zip')}
+          <span class="muted">Open this file in the Chess Books app to play through the book on a board and train with it.</span><hr class="sep">` : ''}
           ${f.report ? `<button class="btn" onclick="showReport()">Digitizing report</button><hr class="sep">` : ''}
           <b>Export</b>
           ${dl('pdf', 'PDF', 'rebuilt pages')}${dl('epub', 'EPUB', 'e-reader')}${dl('html', 'HTML', 'web page')}${dl('md', 'Markdown', 'editable text')}${dl('scan', 'PDF', 'scanned pages')}
@@ -526,16 +525,6 @@ function wireDrag() {
 async function rename() { const t = await ask('Rename book', view.book.title, 'Save'); if (t) { view.book = await api('PATCH', `/api/books/${view.book.id}`, {title:t}); render(); } }
 async function setLang(l) { view.book = await api('PATCH', `/api/books/${view.book.id}`, {lang:l}); }
 async function setKind(k) { view.book = await api('PATCH', `/api/books/${view.book.id}`, {kind:k}); render(); }
-function openChess() {
-  location.href = '/chess/index.html?' + new URLSearchParams({home: '1', back: '/', theme: document.documentElement.dataset.theme,
-    ...(S.settings.reader !== 'ocr' ? {claude: '1'} : {})});
-}
-function openBoard() {
-  const b = view.book, q = new URLSearchParams({lesson: `/books/${b.id}/out/digital/lesson.json`, id: b.id,
-    pages: `/api/books/${b.id}/page-image/{n}`, back: `/#book/${b.id}`, theme: document.documentElement.dataset.theme});
-  if (S.settings.reader !== 'ocr') q.set('claude', '1');
-  location.href = '/chess/index.html?' + q;
-}
 async function delPage(n) { view.book = await api('DELETE', `/api/books/${view.book.id}/photos/${n}`); render(); }
 async function delBook() { if (confirm(`Delete "${view.book.title}" and all its files?`)) { await api('DELETE', `/api/books/${view.book.id}`); await load(); go({name:'library'}); } }
 async function digitize() {

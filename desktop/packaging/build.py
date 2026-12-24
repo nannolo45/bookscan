@@ -34,7 +34,7 @@ def pyinstaller():
        "--icon", PKG / ("bookscan.ico" if os.name == "nt" else "bookscan.png"),
        "--add-data", f"{ROOT / 'bookscan' / 'desktop.html'}{sep}bookscan",
        "--add-data", f"{ROOT / 'bookscan' / 'fonts'}{sep}bookscan/fonts",
-       "--add-data", f"{ROOT / 'bookscan' / 'chess_app'}{sep}bookscan/chess_app",
+       "--add-data", f"{ROOT / 'bookscan' / 'pieces'}{sep}bookscan/pieces",
        "--collect-submodules", "bookscan", "--hidden-import", "pillow_heif", "--collect-submodules", "anthropic",
        *[a for m in ("pandas", "matplotlib", "IPython", "pytest", "tkinter", "docling", "torch") for a in ("--exclude-module", m)],
        "--distpath", DIST, "--workpath", BUILD, "--specpath", BUILD,

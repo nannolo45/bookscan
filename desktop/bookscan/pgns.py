@@ -1,4 +1,4 @@
-"""The PGN collection: every .pgn file in one folder and its subfolders, on the server (a NAS) for the phone and desktop.
+"""The PGN collection: every .pgn file in one folder and its subfolders, on the server (a NAS) for the Chess Books app.
 
 The folder is BOOKSCAN_PGN, /pgn if that is not set: in docker-compose.yml a volume puts the NAS's folder there.
 It is only ever read."""

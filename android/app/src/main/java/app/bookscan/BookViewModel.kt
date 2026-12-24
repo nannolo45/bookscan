@@ -16,8 +16,6 @@ sealed class Screen {
     data class Pages(val bookId: String) : Screen()
     data class Digitizing(val bookId: String) : Screen()
     data class Result(val bookId: String) : Screen()
-    /** The chess board: a scanned book, or its own library of PGN files and books. */
-    data class Board(val bookId: String?) : Screen()
     data object Settings : Screen()
 }
 
@@ -62,30 +60,6 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val notPaired = "Pair with your server first: Settings › My server › Scan pairing code."
-
-    /** For the board view: reads the PGN folder on the paired server, or null without one. */
-    fun pgnFolder(): ((String) -> ByteArray)? {
-        val s = _settings.value
-        if (s.serverUrl.isBlank() || s.token.isBlank()) return null
-        val client = ServerClient(s.serverUrl, s.token, s.reader, s.awayUrl)
-        return { client.pgns(it) }
-    }
-
-    /** For the board view: keeps repertoires on the paired server, or null without one. */
-    fun repertoires(): ((String, String) -> String)? {
-        val s = _settings.value
-        if (s.serverUrl.isBlank() || s.token.isBlank()) return null
-        val client = ServerClient(s.serverUrl, s.token, s.reader, s.awayUrl)
-        return { path, json -> client.put(path, json) }
-    }
-
-    /** For the board view: lets Claude tidy PGN comments, or null without a paired server and a Claude reader. */
-    fun pgnTidier(): (suspend (String) -> String)? {
-        val s = _settings.value
-        if (s.serverUrl.isBlank() || s.token.isBlank() || s.reader == "ocr") return null
-        val client = ServerClient(s.serverUrl, s.token, s.reader, s.awayUrl)
-        return { client.tidy(it) }
-    }
 
     suspend fun checkServerClaude(s: Settings): String = if (s.serverUrl.isBlank() || s.token.isBlank()) "✗ $notPaired" else try {
         ServerClient(s.serverUrl, s.token, s.reader, s.awayUrl).checkClaude()

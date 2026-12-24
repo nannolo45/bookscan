@@ -77,7 +77,7 @@ def outputs(d: Path) -> dict:
     files = {}
     for kind, rel in (("pdf", f"{name}.pdf"), ("scan", f"{name} (scanned pages).pdf"), ("epub", f"{name}.epub"),
                       ("html", "digital/book.html"), ("md", "digital/book.md"), ("pages", "digital/pages.json"),
-                      ("lesson", "digital/lesson.json"), ("report", "digital/report.json")):
+                      ("chess", f"{name} (Chess Books).zip"), ("report", "digital/report.json")):
         if (out / rel).exists():
             files[kind] = rel
     return files
@@ -507,95 +507,6 @@ def progress(bid):
     return jsonify(PROGRESS.get(bid) or {"state": "idle"})
 
 
-# ------------------------------------------------------------------ chess books: the board view
-
-APP_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm",
-             ".txt": "text/plain", ".md": "text/plain"}
-
-
-@app.get("/chess/<path:rel>")
-def chess_app(rel):
-    """The board view (bookscan/chess_app). Types are set here: Windows often has .js registered as text."""
-    from .chess import APP_DIR
-    root = APP_DIR.resolve()
-    target = (root / rel).resolve()
-    if root not in target.parents or not target.is_file():
-        abort(404)
-    return send_file(target, mimetype=APP_TYPES.get(target.suffix, "application/octet-stream"), max_age=0)
-
-
-@app.post("/api/read-diagram")
-def read_diagram():
-    """The board view's "Read with Claude" button: one diagram picture -> its position."""
-    import tempfile
-    from .claude_reader import read_position
-    s = settings()
-    if s["reader"] == "ocr":
-        return jsonify(error="Choose a Claude reader in Bookscan's settings first"), 400
-    with tempfile.TemporaryDirectory(prefix="bookscan-board-") as tmp:
-        picture = Path(tmp) / "diagram.png"
-        try:
-            with Image.open(request.stream) as im:
-                im.convert("RGB").save(picture)
-            fen = read_position(picture, s["reader"], s["anthropic_key"] or None)
-        except Exception as e:
-            return jsonify(error=str(e)[:200]), 502
-    return jsonify(fen=fen, flipped=False, sideToMove=fen.split(" ")[1])
-
-
-@app.get("/api/pgns")
-@app.get("/api/pgns/file")
-def pgn_collection():
-    """The PGN folder of the server (NAS), if one is set: the list, or one file."""
-    s = settings()
-    file = request.path.endswith("/file")
-    if not s["server_url"] or not s["token"]:
-        return (jsonify(error="No server is set"), 404) if file else jsonify(server=False, folder=False, files=[])
-    query = "?" + request.query_string.decode() if request.query_string else ""
-    try:
-        data = Remote(s["server_url"], s["token"]).pgns(("/file" if file else "") + query)
-    except Exception as e:
-        return jsonify(error=str(e)[:200]), 502
-    return app.response_class(data, mimetype="application/x-chess-pgn" if file else "application/json")
-
-
-@app.get("/api/repertoires")
-@app.get("/api/repertoires/<rid>")
-@app.put("/api/repertoires/<rid>")
-def repertoires(rid: str = ""):
-    """The repertoires on the server (NAS), if one is set, so that this computer stays in step with the phone."""
-    s = settings()
-    if not s["server_url"] or not s["token"]:
-        return (jsonify(error="No server is set"), 404) if rid else jsonify(server=False)
-    if rid and not (rid.isascii() and rid.isalnum()):
-        return jsonify(error="Not a repertoire"), 400
-    try:
-        data = Remote(s["server_url"], s["token"]).repertoires(request.method, rid, request.get_data() if request.method == "PUT" else None)
-    except Exception as e:
-        return jsonify(error=str(e)[:200]), 502
-    return app.response_class(data, mimetype="application/json")
-
-
-@app.post("/api/tidy")
-def tidy():
-    """The board view's "Tidy the text with Claude": some comments of a PGN, laid out again."""
-    from .claude_reader import clean_comments, tidy_comments
-    s = settings()
-    if s["reader"] == "ocr":
-        return jsonify(error="Choose a Claude reader in Bookscan's settings first"), 400
-    try:
-        items = clean_comments(request.get_json(silent=True))
-    except ValueError as e:
-        return jsonify(error=str(e)), 400
-    try:
-        # the same place as for reading pages: an API key can be on the server, a Claude plan is on this computer
-        if s["reader"] == "claude" and s["processing"] == "server" and s["server_url"]:
-            return jsonify(comments=Remote(s["server_url"], s["token"]).tidy(items, "claude"))
-        return jsonify(comments=tidy_comments(items, s["reader"], s["anthropic_key"] or None))
-    except Exception as e:
-        return jsonify(error=str(e)[:200]), 502
-
-
 # ------------------------------------------------------------------ window
 
 LAST_PING = [0.0]
@@ -624,8 +535,7 @@ def _find_app_browser() -> str | None:
 
 
 def _free_port() -> int:
-    """The same port every time if possible: the board view keeps your training progress in the
-    browser, which stores it per address."""
+    """The same port every time if possible."""
     import socket
     saved = DATA / ".port"
     wanted = int(saved.read_text()) if saved.exists() and saved.read_text().strip().isdigit() else 0
