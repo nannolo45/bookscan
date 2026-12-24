@@ -41,6 +41,10 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
     private val _settings = MutableStateFlow(Settings.load(app))
     val settings: StateFlow<Settings> = _settings
 
+    /** What is happening while a PDF is being added, or null. */
+    private val _importing = MutableStateFlow<String?>(null)
+    val importing: StateFlow<String?> = _importing
+
     private var job: Job? = null
 
     val update: StateFlow<Updater.State> = Updater.state
@@ -108,6 +112,34 @@ class BookViewModel(app: Application) : AndroidViewModel(app) {
     fun addPages(book: Book, uris: List<Uri>, raw: Boolean = false) = viewModelScope.launch {
         withContext(Dispatchers.IO) { store.addPages(book, uris, raw) }
         refresh()
+    }
+
+    /** Can the server read a chess book with the current settings? */
+    val readsChess get() = _settings.value.useServer && _settings.value.reader != "ocr"
+
+    fun newPdfBook(uri: Uri, title: String, pages: String, chess: Boolean) {
+        val book = newBook(title)
+        if (chess) setChess(book, true)
+        addPdf(book, uri, pages, isNew = true)
+    }
+
+    fun addPdf(book: Book, uri: Uri, pages: String, isNew: Boolean = false) {
+        if (_importing.value != null) return
+        _importing.value = "Opening the PDF"
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    PdfImport.add(getApplication(), book, uri, pages) { n, total -> _importing.value = "Page $n of $total" }
+                }
+                _screen.value = Screen.Pages(book.id)
+            } catch (e: Exception) {
+                if (isNew) store.delete(book)
+                _error.value = "The PDF was not added: ${e.message}"
+            } finally {
+                _importing.value = null
+                refresh()
+            }
+        }
     }
 
     fun replacePage(book: Book, index: Int, uris: List<Uri>) = viewModelScope.launch {

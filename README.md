@@ -1,6 +1,6 @@
 # Bookscan
 
-Turn a printed book into a digital one: photograph the pages, and get
+Turn a printed book into a digital one: photograph the pages, or open a PDF you already have, and get
 
 * a **searchable PDF** that looks like the printed book,
 * an **EPUB** for phones and e-readers,
@@ -36,7 +36,7 @@ Every push builds all three with GitHub Actions (see the Actions tab).
 ## Chess books
 
 Bookscan reads printed chess books too: moves, bold main lines and diagrams. Next to the PDF and EPUB it makes a .zip that
-the Chess Books app opens, to play through the book on a board. Steps: [desktop/README.md](desktop/README.md#chess-books).
+the Chess Books app opens, to play through the book on a board. The book can also be a PDF. Steps: [desktop/README.md](desktop/README.md#chess-books).
 Chess Books was part of this repository until version 0.1.80 and is now a project of its own.
 
 ## Process on a NAS

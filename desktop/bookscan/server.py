@@ -32,7 +32,7 @@ from urllib.parse import quote
 
 from flask import Response, Flask, abort, jsonify, request, send_file
 
-from . import __version__, pgns, repertoires
+from . import __version__, pdfpages, pgns, repertoires
 from .pipeline import choose_engine
 from .pipeline import Job, run
 from .preprocess import PrepOptions, link_or_copy
@@ -41,7 +41,7 @@ CONFIG = Path.home() / ".bookscan" / "server.json"
 WORK = Path.home() / "bookscan_projects" / "server"
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 ** 2  # per request (one page)
+app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 ** 3  # per request (one page, or a whole PDF)
 JOBS: dict[str, dict] = {}
 QUEUE: "queue.Queue[str]" = queue.Queue()
 TOKEN = ""
@@ -180,7 +180,7 @@ def ping():
     # "claude": this server can let Claude read the words (it has an API key)
     # "claude_code": Claude Code is installed here (reads with the owner's Claude plan once signed in)
     return jsonify(app="bookscan", version=__version__, engine=engine,
-                   kinds=["general", "chess"],
+                   kinds=["general", "chess"], pdf=True,
                    claude=bool(os.environ.get("ANTHROPIC_API_KEY")), claude_code=bool(find_claude_code()))
 
 
@@ -256,6 +256,12 @@ def create_job():
     raw_pages = data.get("raw_pages")
     if not (isinstance(raw_pages, list) and all(isinstance(n, int) for n in raw_pages)):
         raw_pages = None
+    # which pages come out of a PDF: {"3": [SHA-256 of the PDF, its page number]}. The server makes their pictures.
+    pdf_pages = data.get("pdf_pages") or {}
+    if not (isinstance(pdf_pages, dict) and all(
+            re.fullmatch(r"[1-9]\d{0,3}", k) and isinstance(v, list) and len(v) == 2
+            and re.fullmatch(r"[0-9a-f]{64}", str(v[0])) and isinstance(v[1], int) and v[1] > 0 for k, v in pdf_pages.items())):
+        abort(400)
     try:  # the last pages are a separate reference sheet: a PDF of their own
         sheet = max(0, min(8, int(data.get("sheet", 0))))
     except (TypeError, ValueError):
@@ -265,7 +271,8 @@ def create_job():
     job_id = uuid.uuid4().hex[:12]
     base = WORK / job_id
     (base / "photos").mkdir(parents=True)
-    JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "reader": reader, "kind": kind, "crop": crop, "raw_pages": raw_pages, "sheet": sheet, "base": base, "state": "uploading",
+    JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "reader": reader, "kind": kind, "crop": crop, "raw_pages": raw_pages,
+                    "pdf_pages": pdf_pages, "sheet": sheet, "base": base, "state": "uploading",
                     "log": [], "page": 0, "total": 0, "stage": 0, "results": {}, "error": None}
     save_job(JOBS[job_id])
     return jsonify(id=job_id), 201
@@ -297,6 +304,63 @@ def reuse_page(job_id, n, sha):
         abort(404)
     link_or_copy(stored, job["base"] / "photos" / f"{n:05d}.jpg")
     return "", 204
+
+
+def pdf_file(sha: str) -> Path:
+    return WORK / "_pdfs" / f"{sha}.pdf"
+
+
+@app.get("/api/pdfs/<sha>")
+def has_pdf(sha):
+    if not re.fullmatch(r"[0-9a-f]{64}", sha) or not pdf_file(sha).exists():
+        abort(404)
+    return "", 204
+
+
+@app.put("/api/pdfs/<sha>")
+def upload_pdf(sha):
+    """A PDF that pages of a book come from, by its SHA-256. Kept, so later jobs needn't upload it again."""
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        abort(404)
+    target = pdf_file(sha)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(f"{sha}.{uuid.uuid4().hex[:8]}.part")
+    digest = hashlib.sha256()
+    try:
+        with open(part, "wb") as f:
+            while chunk := request.stream.read(1024 ** 2):
+                digest.update(chunk)
+                f.write(chunk)
+        if digest.hexdigest() != sha:
+            abort(400)  # cut off on the way
+        part.replace(target)
+    finally:
+        part.unlink(missing_ok=True)
+    return "", 204
+
+
+def make_pdf_pages(job: dict, log) -> dict[str, pdfpages.PdfPage]:
+    """Pictures of the job's PDF pages, in its photos folder. Each is made once and kept: the same picture
+    again means that Claude needn't read the page again. Returns photo name -> PDF page."""
+    from .isolate import Isolated
+    out, helper = {}, Isolated(120)
+    wanted = sorted((int(k), v) for k, v in (job.get("pdf_pages") or {}).items())
+    for i, (n, (sha, number)) in enumerate(wanted, 1):
+        photo = job["base"] / "photos" / f"{n:05d}.jpg"
+        out[photo.name] = pdfpages.PdfPage(pdf_file(sha), number)
+        kept = pdf_file(sha).with_suffix("") / f"{number:05d}.jpg"
+        if not kept.exists():
+            kept.parent.mkdir(exist_ok=True)
+            ok, why = helper.run(pdfpages.render_page, pdf_file(sha), number, kept)
+            if not ok:
+                log(f"  PDF page {number} failed: {why}")
+                photo.write_bytes(b"")  # reported as a photo that can't be opened
+                out.pop(photo.name)
+                continue
+        link_or_copy(kept, photo)
+        log(f"  opening PDF page {i}/{len(wanted)}")
+    helper.close()
+    return out
 
 
 def pages_dir() -> Path:
@@ -331,7 +395,9 @@ def start_job(job_id):
     job = get_job(job_id)
     if job["state"] != "uploading":
         abort(409)
-    job["total"] = len(list((job["base"] / "photos").glob("*.jpg")))
+    job["total"] = len({int(f.stem) for f in (job["base"] / "photos").glob("*.jpg")} | {int(k) for k in job.get("pdf_pages") or {}})
+    if not all(pdf_file(sha).exists() for sha, _ in (job.get("pdf_pages") or {}).values()):
+        abort(409)
     if job["total"] == 0:
         abort(400)
     job["state"] = "queued"
@@ -442,13 +508,16 @@ def worker():
                 job["page"], job["total"] = int(m.group(1)), int(m.group(2))
 
         try:
+            if job.get("pdf_pages"):
+                log("1/4 Opening the PDF")
+            pdf_pages = make_pdf_pages(job, log)
             job["results"] = run(Job(photos_dir=job["base"] / "photos", out_dir=job["base"] / "output",
                                      title=job["title"], languages=job["lang"],
                                      engine=os.environ.get("BOOKSCAN_ENGINE", "auto"),
                                      reader=job.get("reader", "ocr"), sheet_pages=job.get("sheet", 0),
                                      kind=job.get("kind", "general"),
                                      prep=PrepOptions() if job.get("crop", True) else AS_IS,
-                                     photo_prep=photo_prep(job),
+                                     photo_prep=photo_prep(job), pdf_pages=pdf_pages,
                                      api_key=os.environ.get("ANTHROPIC_API_KEY") or None), log=log)
             job["state"] = "done"
         except Exception as e:  # report to the phone

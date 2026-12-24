@@ -40,6 +40,19 @@ data class Book(
     private fun rawLines() = rawMarker.takeIf { it.exists() }?.readLines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
     fun addRaw(pages: List<File>) { rawMarker.writeText((rawLines() + pages.map { it.sha256() }).joinToString("\n")) }
 
+    /** The PDFs that pages come from, by SHA-256. */
+    val pdfsDir get() = File(dir, "pdfs")
+    fun pdf(sha: String) = File(pdfsDir, "$sha.pdf")
+    private val pdfIndex get() = File(dir, "pdf_pages.json")
+    /** Page picture (its SHA-256, so it still fits when pages move) -> the PDF page it shows. */
+    fun pdfPages(): Map<String, PdfPage> =
+        pdfIndex.takeIf { it.exists() }?.let { JSONObject(it.readText()).toPdfPages() }?.filterValues { pdf(it.pdf).exists() } ?: emptyMap()
+    fun addPdfPages(pages: Map<String, PdfPage>) {
+        val j = JSONObject()
+        (pdfPages() + pages).forEach { (sha, p) -> j.put(sha, p.toJson()) }
+        pdfIndex.writeText(j.toString())
+    }
+
     /** Which pages (their SHA-256, in order) the server should still crop, as page numbers; null if only an
      *  older version of the app marked them, so it isn't known which. */
     fun rawPages(shas: List<String>): List<Int>? {

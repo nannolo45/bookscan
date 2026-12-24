@@ -21,9 +21,10 @@ KINDS = {
     "empty": ("check", "No text or pictures were found", "Fine if the page is blank. Otherwise take the photo again."),
     "words": ("check", "Some words could not be made out (marked [?] in the text)", "A sharper photo usually fixes this."),
     "ocr": ("check", "The free OCR was unsure of most words", "A sharper photo helps, or let Claude read the book."),
+    "moves": ("check", "Some moves differ from the text inside the PDF", "Compare these with the page."),
     "board": ("check", "A chess diagram is worth checking", ""),
 }
-READING_KINDS = ("reading", "layout", "empty", "words", "ocr", "board")  # about the text: settled once a page is corrected by hand
+READING_KINDS = ("reading", "layout", "empty", "words", "ocr", "moves", "board")  # about the text: settled once a page is corrected by hand
 
 
 def page_ranges(pages) -> str:

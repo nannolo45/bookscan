@@ -151,6 +151,15 @@ fun App(vm: BookViewModel = viewModel()) {
         }
     }
     if (screen != Screen.Library && screen !is Screen.Digitizing) BackHandler { vm.go(Screen.Library) }
+    val importing by vm.importing.collectAsStateWithLifecycle()
+    importing?.let {
+        AlertDialog(onDismissRequest = {}, confirmButton = {}, title = { Text("Adding the PDF") }, text = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(24.dp), color = Accent)
+                Text(it, Modifier.padding(start = 14.dp))
+            }
+        })
+    }
     error?.let {
         AlertDialog(onDismissRequest = vm::dismissError, confirmButton = { TextButton(vm::dismissError) { Text("OK") } },
             title = { Text("Something went wrong") }, text = { Text(it) })
@@ -189,6 +198,35 @@ fun rememberPhotoPicker(onPages: (List<android.net.Uri>) -> Unit): () -> Unit {
     return { launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 }
 
+@Composable
+fun rememberPdfPicker(onPdf: (android.net.Uri) -> Unit): () -> Unit {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(onPdf) }
+    return { launcher.launch(arrayOf("application/pdf")) }
+}
+
+/** What to take from a PDF. [title]: null when it is added to a book that has one. */
+@Composable
+fun PdfDialog(title: String?, chess: Boolean, onDone: (title: String, pages: String, chess: Boolean) -> Unit, onCancel: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf(title.orEmpty()) }
+    var pages by rememberSaveable { mutableStateOf("") }
+    var isChess by rememberSaveable { mutableStateOf(chess) }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(if (title == null) "Add a PDF" else "Book from a PDF") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (title != null) OutlinedTextField(name, { name = it }, label = { Text("Title") }, singleLine = true)
+                OutlinedTextField(pages, { pages = it }, label = { Text("Pages of the PDF") }, singleLine = true,
+                    placeholder = { Text("All, or 12-40, 55") })
+                Text("Claude reads every page you add, so try a few first and leave out what you don't need.", color = Muted, fontSize = 13.sp)
+                if (title != null) FilterChip(isChess, { isChess = !isChess }, { Text("Chess book") })
+            }
+        },
+        confirmButton = { TextButton({ onDone(name, pages, isChess) }) { Text("Add") } },
+        dismissButton = { TextButton(onCancel) { Text("Cancel") } },
+    )
+}
+
 // ------------------------------------------------------------------ Library
 
 @Composable
@@ -202,13 +240,16 @@ fun LibraryScreen(vm: BookViewModel) {
     }
     val scan = rememberScanner { onPages(it, false) }
     val pick = rememberPhotoPicker { onPages(it, true) }
+    val context = LocalContext.current
+    var pdf by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+    val pickPdf = rememberPdfPicker { pdf = it }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Bookscan", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
             IconButton({ vm.go(Screen.Settings) }) { Icon(Icons.Default.Settings, "Settings", tint = Ink) }
         }
-        Text("Photograph a book page by page. Get a searchable PDF, editable text and every picture.",
+        Text("Photograph a book page by page, or open a PDF. Get a searchable PDF, editable text and every picture.",
             color = Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp, bottom = 20.dp))
         UpdateBanner(vm)
         if (books.isNotEmpty()) Text("YOUR BOOKS", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
@@ -218,10 +259,18 @@ fun LibraryScreen(vm: BookViewModel) {
         Button(onClick = { askTitle = "scan" }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp)) {
             Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(10.dp)); Text("Scan a new book", fontSize = 17.sp)
         }
-        OutlinedButton(onClick = { askTitle = "import" }, Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 16.dp).height(48.dp),
-            shape = RoundedCornerShape(16.dp)) {
-            Icon(Icons.Default.PhotoLibrary, null, tint = Ink); Spacer(Modifier.width(8.dp)); Text("Import camera photos", color = Ink)
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { askTitle = "import" }, Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(16.dp)) {
+                Icon(Icons.Default.PhotoLibrary, null, tint = Ink); Spacer(Modifier.width(8.dp)); Text("Photos", color = Ink)
+            }
+            OutlinedButton(onClick = pickPdf, Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(16.dp)) {
+                Icon(Icons.Default.PictureAsPdf, null, tint = Ink); Spacer(Modifier.width(8.dp)); Text("Open a PDF", color = Ink)
+            }
         }
+    }
+    pdf?.let { uri ->
+        val name = remember(uri) { PdfImport.title(context, uri) }
+        PdfDialog(name, vm.readsChess, { t, pages, chess -> pdf = null; vm.newPdfBook(uri, t, pages, chess) }, { pdf = null })
     }
     askTitle?.let { mode ->
         TitleDialog("New book", "") { title ->
@@ -290,6 +339,8 @@ fun PagesScreen(vm: BookViewModel, initial: Book) {
     var sheetDialog by remember { mutableStateOf(false) }
     val scan = rememberScanner { vm.addPages(book, it) }
     val pick = rememberPhotoPicker { vm.addPages(book, it, raw = true) }
+    var pdf by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+    val pickPdf = rememberPdfPicker { pdf = it }
     // Saved so it survives the activity being recreated while the scanner is open.
     var rescanIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     val rescan = rememberScanner { uris -> rescanIndex?.let { vm.replacePage(book, it, uris) }; rescanIndex = null }
@@ -303,6 +354,7 @@ fun PagesScreen(vm: BookViewModel, initial: Book) {
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text("Rename") }, { menu = false; rename = true })
                     DropdownMenuItem({ Text("Add photos from gallery") }, { menu = false; pick() })
+                    DropdownMenuItem({ Text("Add pages from a PDF") }, { menu = false; pickPdf() })
                     DropdownMenuItem({ Text("Reference sheet at the end…") }, { menu = false; sheetDialog = true })
                     if (book.isDigitized()) DropdownMenuItem({ Text("Open digital book") }, { menu = false; vm.go(Screen.Result(book.id)) })
                     DropdownMenuItem({ Text("Delete book") }, { menu = false; vm.deleteBook(book) })
@@ -358,6 +410,7 @@ fun PagesScreen(vm: BookViewModel, initial: Book) {
             },
         )
     }
+    pdf?.let { uri -> PdfDialog(null, book.isChess, { _, p, _ -> pdf = null; vm.addPdf(book, uri, p) }, { pdf = null }) }
     if (rename) TitleDialog("Rename book", book.title) { t -> rename = false; if (t != null) vm.rename(book, t, book.language) }
     if (sheetDialog) {
         var n by remember { mutableStateOf(book.sheet) }

@@ -18,7 +18,7 @@ from pathlib import Path
 from flask import Flask, abort, jsonify, request, send_file
 from PIL import Image, ImageOps
 
-from . import __version__
+from . import __version__, pdfpages
 from .pipeline import Job, choose_engine, run, safe_name
 from .preprocess import IMAGE_EXTS
 from .remote import Remote
@@ -37,6 +37,7 @@ LANGS = {"eng": "English", "ita": "Italiano", "fra": "Français", "deu": "Deutsc
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 ** 3
 PROGRESS: dict[str, dict] = {}
+MUPDF = threading.Lock()  # PDFs are opened by one thread at a time: MuPDF can't do two
 
 
 # ------------------------------------------------------------------ storage
@@ -236,6 +237,19 @@ def add_photos(bid):
     n = len(photos(d))
     for f in files:
         ext = Path(f.filename or "").suffix.lower()
+        if ext == ".pdf":
+            if any(p.get("state") == "running" and not p.get("server") for p in PROGRESS.values()):
+                return jsonify(error="A book is being digitized. Add the PDF when that has finished."), 409
+            upload = d / f"upload-{uuid.uuid4().hex[:8]}.pdf"
+            f.save(upload)
+            try:
+                with MUPDF:
+                    n += pdfpages.add_pdf(d, upload, request.form.get("pages"), n)
+            except Exception as e:
+                return jsonify(error=str(e)), 400
+            finally:
+                upload.unlink(missing_ok=True)
+            continue
         if ext not in IMAGE_EXTS:
             continue
         n += 1
@@ -337,17 +351,19 @@ def digitize(bid):
     def work():
         out = d / "output"
         try:
-            (out / ".done").unlink(missing_ok=True)
+            with MUPDF:  # wait for a PDF that is being added
+                (out / ".done").unlink(missing_ok=True)
+            pdf_pages = pdfpages.source_pages(d, ph)
             # Claude Code runs on this computer (it is signed in here), so that reading is local.
             if s["processing"] == "server" and s["server_url"] and reader != "claude-code":
                 Remote(s["server_url"], s["token"]).digitize(ph, out, m["title"], m.get("lang", "eng"), log=log,
-                                                             reader=reader, kind=m.get("kind", "general"))
+                                                             reader=reader, kind=m.get("kind", "general"), pdf_pages=pdf_pages)
                 if overrides(d):
                     rebuild(d)
             else:
                 run(Job(photos_dir=d / "photos", photos=ph, out_dir=out, title=m["title"],
                         languages=m.get("lang", "eng"), reader=reader, overrides=overrides(d),
-                        kind=m.get("kind", "general"),
+                        kind=m.get("kind", "general"), pdf_pages=pdf_pages,
                         api_key=s["anthropic_key"] or None), log=log)
             (out / ".done").write_text("ok")
             prog["state"] = "done"
@@ -405,8 +421,9 @@ def clean_pages(d: Path) -> list[Path]:
         return pages
     pages_dir.mkdir(parents=True, exist_ok=True)
     opts = PrepOptions()
+    from_pdf = pdfpages.inspect_all(pdfpages.source_pages(d, photos(d)))
     for ph in photos(d):
-        for img in prepare_photo(ph, opts):
+        for img in prepare_photo(ph, from_pdf[ph.name].prep if ph.name in from_pdf else opts):
             p = pages_dir / f"page_{len(pages) + 1:04d}.jpg"
             save_page(img, p, opts.page_width_mm)
             pages.append(p)

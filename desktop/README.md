@@ -126,6 +126,13 @@ Claude reader; free OCR can't read piece symbols or diagrams. Then Bookscan also
 On the phone, **Open in Chess Books** on the finished book hands it over. From the desktop, send yourself the .zip and open it
 in Chess Books. A book with the same title replaces the earlier copy there and keeps its training record.
 
+**A chess book that is a PDF.** Choose **New book from a PDF** (on the phone: **Open a PDF**). Each page is read like a photo of
+the page. Every page counts towards your Claude plan, so you can add only some, for example `12-40, 55`; start with a few.
+If the PDF was typeset, not scanned, its own characters go to Claude as well, and afterwards the moves are compared with them:
+the report lists pages where they differ. The hidden text of a scanned PDF is not used, because OCR is poor at chess moves.
+The PDF must not have a password. For reading on a server, update the server too: an older one only gets pictures of the pages.
+From the command line: `bookscan book.pdf --pages 12-40 --reader claude-code --kind chess`.
+
 To correct a diagram, use **Proofread pages** on the desktop; this fixes the PDF, the EPUB and the .zip. From the command line:
 `bookscan photos --reader claude-code --kind chess`.
 

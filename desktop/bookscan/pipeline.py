@@ -13,8 +13,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
-from . import extract_basic, extract_docling
+from . import extract_basic, extract_docling, pdfpages
 from .export import to_epub, to_html
 from .preprocess import PrepOptions, link_or_copy, list_images, prepared_pages, prune_prepared, save_page
 from .report import Report
@@ -36,6 +37,7 @@ class Job:
     photo_prep: Callable[[Path], list[PrepOptions]] | None = None
     outputs: tuple[str, ...] = ("pdf", "md", "html", "epub")
     photos: list[Path] | None = None  # explicit page order; default: files in photos_dir by name
+    pdf_pages: dict[str, pdfpages.PdfPage] = field(default_factory=dict)  # photos that are pages of a PDF, by file name
     reader: str = "ocr"           # "ocr" (free Tesseract), "claude" (API key) or "claude-code" (your Claude plan)
     api_key: str | None = None    # Anthropic API key for reader="claude"
     overrides: dict | None = None  # {page number: page spec} read in a Claude chat or proofread
@@ -80,12 +82,14 @@ def run(job: Job, log=print) -> dict[str, Path]:
     claude_cache = Path(job.claude_cache or Path.home() / ".bookscan" / "claude-cache")
     page_cache = Path.home() / ".bookscan" / "page-cache"
     prune_prepared(page_cache)
+    pdf_info = pdfpages.inspect_all({p.name: job.pdf_pages[p.name] for p in photos if p.name in job.pdf_pages}, log=log)
 
     def prep(photo):
         """The photo's cleaned pages, or why it could not be opened."""
         try:
-            made = [prepared_pages(photo, o, ext, page_cache)
-                    for o in (job.photo_prep(photo) if job.photo_prep else [job.prep])]
+            options = ([pdf_info[photo.name].prep] if photo.name in pdf_info
+                       else job.photo_prep(photo) if job.photo_prep else [job.prep])
+            made = [prepared_pages(photo, o, ext, page_cache) for o in options]
         except Exception as e:
             if getattr(e, "errno", None) or isinstance(e, MemoryError):
                 raise  # the disk is full or the like: not this photo's fault
@@ -99,6 +103,7 @@ def run(job: Job, log=print) -> dict[str, Path]:
 
     unopened: set[int] = set()  # page indexes
     pages: list[Path] = []
+    texts: dict[int, str] = {}  # page index -> the characters the PDF has for that page
     with ThreadPoolExecutor(workers) as pool:
         for i, files in enumerate(pool.map(prep, photos), 1):
             log(f"  photo {i}/{len(photos)}: {photos[i - 1].name}")
@@ -111,6 +116,8 @@ def run(job: Job, log=print) -> dict[str, Path]:
                 save_page(np.full((1414, 1000, 3), 255, np.uint8), blank, job.prep.page_width_mm)
                 pages.append(blank)
                 continue
+            if info := pdf_info.get(photos[i - 1].name):
+                texts.update(page_texts(info, files, len(pages)))
             for f in files:
                 p = pages_dir / f"page_{len(pages) + 1:04d}{ext}"
                 link_or_copy(f, p)
@@ -171,7 +178,13 @@ def run(job: Job, log=print) -> dict[str, Path]:
             return {"blocks": [], "source": "OCR"}
 
         spec = claude_reader.read_book(pages, job.reader, job.api_key, log=log, fallback=fallback,
-                                       cache_dir=claude_cache, kind=job.kind, report=report, skip=unopened)
+                                       cache_dir=claude_cache, kind=job.kind, report=report, skip=unopened,
+                                       texts=texts)
+        if job.kind == "chess":
+            from . import chess
+            for i, text in texts.items():
+                if i not in failed and (why := chess.compare_moves(spec["pages"][i], text)):
+                    report.add("moves", i + 1, why)
         for pg in spec["pages"]:
             pg.setdefault("source", "Claude")
         # No OCR of the whole book: Claude's reading is the text. Only pages Claude couldn't read get OCR.
@@ -234,6 +247,23 @@ def run(job: Job, log=print) -> dict[str, Path]:
         extract_docling.extract_book(searchable, out / "docling", job.languages, log=log)
     log(f"Done in {time.time() - t0:.0f}s")
     return results
+
+
+def page_texts(info: pdfpages.PageInfo, files: list[Path], first: int) -> dict[int, str]:
+    """The PDF's characters for each picture made from one PDF page (two when it was a spread)."""
+    widths = []
+    for f in files:
+        with Image.open(f) as im:
+            widths.append(im.width)
+    out, left = {}, 0
+    for k, w in enumerate(widths):
+        # the outer edges are open: a line may stick out of the page a little
+        text = info.text(left / sum(widths) if k else float("-inf"),
+                         (left + w) / sum(widths) if k + 1 < len(widths) else float("inf"))
+        if text:
+            out[first + k] = text
+        left += w
+    return out
 
 
 def merge_pages(spec: dict, pages: dict) -> None:
