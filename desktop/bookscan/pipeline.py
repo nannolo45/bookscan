@@ -41,7 +41,7 @@ class Job:
     overrides: dict | None = None  # {page number: page spec} read in a Claude chat or proofread
     claude_cache: Path | None = None  # where Claude's page readings are kept (default ~/.bookscan/claude-cache)
     sheet_pages: int = 0          # the last pages are a separate sheet (a quick reference card): own PDF
-    kind: str = "general"         # "chess": moves and diagrams are read as chess, and a lesson for the board view is made
+    kind: str = "general"         # "chess": moves and diagrams are read as chess, and a .zip for the Chess Books app is made
     redraw: bool = True           # with a Claude reader: diagrams are redrawn as clean vector drawings
 
 
@@ -276,8 +276,10 @@ def build_outputs(spec: dict, pages: list[Path], out: Path, title: str, language
     md = text_dir / "book.md"
     md.write_text(pagespec.to_markdown(spec), encoding="utf-8")
     res["md"] = md
+    for old in out.glob("* (Chess Books).zip"):  # of an earlier title or kind
+        old.unlink()
     if is_chess:
-        res["lesson"] = chess.write_lesson(spec, title, text_dir / "lesson.json")
+        res["chess"] = chess.write_book(spec, title, text_dir, out / f"{safe_name(title)} (Chess Books).zip")
     # book.md is the master (tables kept as text and picture); the main HTML/EPUB
     # are made from a clean copy of it. Other versions: see versions.py.
     view = text_dir / "book.view.md"

@@ -1,8 +1,8 @@
 """Chess repertoires kept on the server, so that the devices paired with it stay in step.
 
-One JSON file per repertoire with its training record, both as the board view makes them (chess_app/js/repertoire.js and
+One JSON file per repertoire with its training record, both as the Chess Books app makes them (js/repertoire.js and
 schedule.js), and an index with the revision of each. A device sends the revision its copy is based on; if another device
-was faster, it gets no for an answer, fetches that version, merges and tries again (chess_app/js/sync.js)."""
+was faster, it gets no for an answer, fetches that version, merges and tries again (js/sync.js)."""
 from __future__ import annotations
 
 import json

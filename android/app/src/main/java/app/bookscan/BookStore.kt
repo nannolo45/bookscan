@@ -19,12 +19,12 @@ data class Book(
     val dir: File,
     /** The last [sheet] pages are a separate reference sheet: they get a PDF of their own. */
     val sheet: Int = 0,
-    /** "general", or "chess": moves and diagrams are read as chess, for the board view. */
+    /** "general", or "chess": moves and diagrams are read as chess, and the server makes a file for the Chess Books app. */
     val kind: String = "general",
 ) {
     val isChess get() = kind == "chess"
-    /** The book for the board view, made by the server. */
-    val lesson get() = File(outDir, "lesson.json")
+    /** The .zip that the Chess Books app opens, made by the server. */
+    val chessFile get() = outDir.listFiles { f -> f.name.endsWith("(Chess Books).zip") }?.firstOrNull()
     val pagesDir get() = File(dir, "pages")
     val outDir get() = File(dir, "out")
     fun pages(): List<File> =

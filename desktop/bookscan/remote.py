@@ -50,31 +50,6 @@ class Remote:
     def ping(self) -> dict:
         return json.loads(self._req("GET", "/api/ping", timeout=10))
 
-    def pgns(self, query: str = "") -> bytes:
-        """/api/pgns, or one of its files with query = "/file?path=..."."""
-        try:
-            return self._req("GET", "/api/pgns" + query, timeout=60)
-        except RemoteError as e:
-            if "answered 404" in str(e):
-                raise RemoteError("This file is no longer in the PGN folder." if query.startswith("/file") else
-                                  "Your server is too old for PGN folders. Update it (recreate the container), then try again.") from e
-            raise
-
-    def repertoires(self, method: str, rid: str = "", body: bytes | None = None) -> bytes:
-        """/api/repertoires of the server, passed on as it is."""
-        try:
-            return self._req(method, "/api/repertoires" + (f"/{rid}" if rid else ""), body, "application/json" if body else None, timeout=60)
-        except RemoteError as e:
-            if "answered 404" in str(e) and not rid:
-                raise RemoteError("Your server is too old to keep repertoires. Update it (recreate the container).") from e
-            raise
-
-    def tidy(self, items: list[dict], reader: str) -> list[dict]:
-        if not self.ping().get("tidy"):
-            raise RemoteError("Your server is too old to tidy PGN files. Update it (recreate the container), then try again.")
-        body = json.dumps({"comments": items, "reader": reader}).encode()
-        return json.loads(self._req("POST", "/api/tidy", body, "application/json", timeout=660))["comments"]
-
     def digitize(self, photos: list[Path], out_dir: Path, title: str, lang: str, log=print,
                  reader: str = "ocr", kind: str = "general") -> dict[str, Path]:
         if kind != "general" and kind not in self.ping().get("kinds", []):
@@ -106,11 +81,19 @@ class Remote:
             time.sleep(3)
         log("4/4 Downloading your book")
         out_dir.mkdir(parents=True, exist_ok=True)
-        name = safe_name(title)
+        name, book_kind = safe_name(title), kind
         res: dict[str, Path] = {}
         for kind, fname in (("pdf", f"{name}.pdf"), ("epub", f"{name}.epub")):
             (out_dir / fname).write_bytes(self._req("GET", f"/api/jobs/{job}/files/{kind}", timeout=600))
             res[kind] = out_dir / fname
+        chess = out_dir / f"{name} (Chess Books).zip"
+        chess.unlink(missing_ok=True)  # an old one must not pass for this run's
+        if book_kind == "chess":
+            try:  # older servers don't make it
+                chess.write_bytes(self._req("GET", f"/api/jobs/{job}/files/chess", timeout=600))
+                res["chess"] = chess
+            except RemoteError:
+                log("  The file for Chess Books is missing: update your server (recreate the container), then digitize again")
         try:  # older servers don't have it
             scan = out_dir / f"{name} (scanned pages).pdf"
             scan.write_bytes(self._req("GET", f"/api/jobs/{job}/files/scan", timeout=600))
@@ -119,7 +102,7 @@ class Remote:
             pass
         z = zipfile.ZipFile(io.BytesIO(self._req("GET", f"/api/jobs/{job}/files/zip", timeout=600)))
         digital = out_dir / "digital"
-        for old in ("lesson.json", "report.json", "report.txt"):  # an old one must not pass for this run's
+        for old in ("report.json", "report.txt"):  # an old one must not pass for this run's
             (digital / old).unlink(missing_ok=True)
         root = digital.resolve()
         for member in z.namelist():

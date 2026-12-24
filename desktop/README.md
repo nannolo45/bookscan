@@ -120,49 +120,21 @@ Claude reader; free OCR can't read piece symbols or diagrams. Then Bookscan also
 * reads the moves exactly, with bold main lines, and turns piece symbols into letters;
 * turns every diagram into a position (FEN). Each one is read twice, and marked when the two readings differ;
 * draws the boards cleanly in the PDF and EPUB, with the FEN in the EPUB picture's description;
-* writes `digital/lesson.json`, which **Study on a board** opens: click any move, analyse with Stockfish,
-  train the book's exercises and lines, and export the games as PGN.
+* makes **`<title> (Chess Books).zip`**, which the Chess Books app opens: click any move, analyse with Stockfish, train the
+  book's exercises and lines, and export the games as PGN.
 
-The board's library lists every PGN in one folder of the NAS, subfolders included, together with the books on this
-device. Sort by any number of things in turn, put books in folders of your own (**Select** or **⋮**) and save an order
-with its filters as a view; folders and views stay on the device and go along in a library export. Give the
-folder to the server as a volume in `docker-compose.yml` (`- /volume1/Chess:/pgn:ro`) and recreate the container.
-New files show up by themselves; a file you opened stays on the device, so it also opens without the NAS.
-**Download all my books** copies every PGN of the NAS to the device, or saves all books as one .zip (PGN and PDF files,
-folders, views, repertoires and training records) that this library and the Chess Books app can open.
+On the phone, **Open in Chess Books** on the finished book hands it over. From the desktop, send yourself the .zip and open it
+in Chess Books. A book with the same title replaces the earlier copy there and keeps its training record.
 
-The arrows above the text open a large reading view; a tapped move then shows a small board under the text.
+To correct a diagram, use **Proofread pages** on the desktop; this fixes the PDF, the EPUB and the .zip. From the command line:
+`bookscan photos --reader claude-code --kind chess`.
 
-Side lines written inside a PGN's comments are clickable too, and exported online courses get their chapters,
-headings and paragraphs back. **Let Claude tidy the text** goes further: Claude restores the layout of the comments
-(it needs a Claude reader; the moves and words are checked to be unchanged, and the answers are kept in
-`~/.bookscan/claude-cache/comments`).
+The server can also serve Chess Books itself: it lists every PGN in one folder of the NAS, subfolders included, and keeps
+repertoires and training in step between devices (in `.bookscan/repertoires` in its data folder). Give it the folder as a
+volume in `docker-compose.yml` (`- /volume1/Chess:/pgn:ro`), recreate the container, and scan the server's QR code in Chess Books.
 
-**Your repertoires** collect the openings you play. Go to a move in a book and tap **+ Repertoire** to add the line up to
-there, to its end, with its side lines, or the whole page, chapter or book. When two books give you different moves in the
-same position, your move stays and the new one waits under **To do**. There you also find the gaps, where you have no answer yet, and Stockfish can check your moves for
-mistakes. Open a PGN of your own games there to see where you left the repertoire, and what opponents played that it does not cover. You can also play moves in on the board or add
-a PGN file, and save a repertoire as PGN. Of several repertoires for one colour one is the main one; another can take its
-place for a while.
-
-**Train today's moves** asks for the moves of the main repertoires that are due: the app plays the opponent, you answer.
-New moves (10 a day, you can change it) are shown first and asked for later in the same session. The schedule is
-[FSRS](https://github.com/open-spaced-repetition/ts-fsrs). Under **Train** in a repertoire are its chapters, named after
-their opening, with your progress; untick one to leave it out.
-
-With a server, repertoires and training records stay in step between the phone, the desktop and the Chess Books app: they are
-compared each time the chess library is shown, and changes made in two places are merged. The server keeps them in
-`~/.bookscan/repertoires` (in Docker: the `/data` volume). Without a connection everything works on, and catches up later.
-
-**Chess board** on the first screen opens the same view without a scanned book, for your own PGN files
-(up to 1000 games each), EPUBs and PDFs. Games, variations, comments, `!`/`?` marks and start positions are kept.
-
-To correct a diagram, use **Proofread pages** on the desktop (this also fixes the PDF and EPUB) or
-**Change position** on the board. From the command line: `bookscan photos --reader claude-code --kind chess`.
-
-The board view is in `bookscan/chess_app` (phone and desktop use the same files). It includes chessground
-and Stockfish.js, both GPL-3.0, and opening names from the Lichess opening tables (CC0); all licences are in `bookscan/chess_app/licenses`.
-Tests: `python -m unittest discover -s tests` and `node --test tests/chess/*.test.mjs`.
+The chess pieces in the drawn diagrams are Colin M.L. Burnett's, from chessground (`bookscan/pieces`, GPL-3.0).
+Tests: `python -m unittest discover -s tests`.
 
 ## Taking good photos
 

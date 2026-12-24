@@ -57,7 +57,7 @@ def main(argv=None) -> None:
     ap.add_argument("--reader", choices=["ocr", "claude", "claude-code"], default="ocr",
                     help="who reads the pages: free OCR (default), Claude with an API key, or Claude Code")
     ap.add_argument("--kind", choices=["general", "chess"], default="general",
-                    help="chess: read moves and diagrams as chess and make a lesson for the board view")
+                    help="chess: read moves and diagrams as chess and make a .zip for the Chess Books app")
     a = ap.parse_args(argv)
 
     out = a.out or a.photos.with_name(a.photos.name + "_digital")

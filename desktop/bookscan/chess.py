@@ -12,8 +12,8 @@ Reading a small diagram is where mistakes happen, so every board is read twice: 
 whole page and once as an enlarged picture of its own. Boards are never redrawn by Claude: the
 picture in the PDF and EPUB is drawn here from the position.
 
-lesson.json is the book as the board view (bookscan/chess_app/) wants it: headings, paragraphs with
-their bold parts, and diagrams with their positions, in reading order.
+The Chess Books app (an app of its own) opens the .zip that write_book() makes: headings, paragraphs with
+their bold parts, and diagrams with their positions and pictures, in reading order.
 """
 from __future__ import annotations
 
@@ -21,10 +21,12 @@ import base64
 import hashlib
 import json
 import re
+import time
+import zipfile
 from functools import lru_cache
 from pathlib import Path
 
-APP_DIR = Path(__file__).with_name("chess_app")
+PIECE_ART = Path(__file__).with_name("pieces") / "cburnett.css"
 PIECES = "KQRBNPkqrbnp"
 
 
@@ -139,8 +141,8 @@ def settle(b: dict, second: dict | None) -> None:
 
 @lru_cache(maxsize=1)
 def _piece_art() -> dict[str, str]:
-    """The board view's own piece pictures (45 x 45 units), as SVG fragments."""
-    css = (APP_DIR / "lib" / "chessground.cburnett.css").read_text(encoding="utf-8")
+    """The piece pictures (45 x 45 units), as SVG fragments."""
+    css = PIECE_ART.read_text(encoding="utf-8")
     letters = {"pawn": "p", "knight": "n", "bishop": "b", "rook": "r", "queen": "q", "king": "k"}
     art = {}
     for name, colour, data in re.findall(r"piece\.(\w+)\.(\w+) \{\s*background-image: url\('data:image/svg\+xml;base64,([^']+)'", css):
@@ -263,7 +265,7 @@ def read_boards(spec: dict, pages: list[Path], ask, log=print, cache_dir: Path |
     return {"boards": len(boards), "check": sum(1 for b in boards if b.get("check"))}
 
 
-# ------------------------------------------------------------------ the lesson
+# ------------------------------------------------------------------ the book for Chess Books
 
 def segments(text: str) -> list[dict]:
     """Inline *italic* and **bold** -> [{"text", "bold"}]: bold is how books mark the main line."""
@@ -292,7 +294,7 @@ def continues(before: str, after: str) -> bool:
 
 
 def lesson(spec: dict, title: str) -> dict:
-    """The book for the board view."""
+    """The book as a flat list of headings, paragraphs and diagrams."""
     blocks: list[dict] = []
     heads = {"title": "h1", "display": "h1", "heading": "h2", "subheading": "h3", "minor": "h3"}
     raw: list[str] = []         # the marked-up text of each block, for joining paragraphs
@@ -342,9 +344,75 @@ def lesson(spec: dict, title: str) -> dict:
         b["segs"] = segs
     blocks = [b for b in blocks if b["segs"] or b.get("src")]
     version = hashlib.sha256(json.dumps(blocks, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
-    return {"format": "bookscan-lesson", "version": version, "title": title, "blocks": blocks}
+    return {"version": version, "title": title, "blocks": blocks}
 
 
-def write_lesson(spec: dict, title: str, path: Path) -> Path:
-    path.write_text(json.dumps(lesson(spec, title), ensure_ascii=False), encoding="utf-8")
+FIGURINES = str.maketrans({**dict(zip("♔♕♖♗♘♙♚♛♜♝♞♟", "KQRBN\0KQRBN\0")), "…": "...", "×": "x",
+                           **dict.fromkeys("\u00a0\u2009\u202f\u2002\u2003", " "), **dict.fromkeys("–−‐‑", "-"),
+                           **dict.fromkeys("\u00ad\u200b\ufeff", "\0")})
+
+
+def normalize(text: str) -> str:
+    """Moves written the way Chess Books looks for them (the same as normalize() in its parser.js)."""
+    text = re.sub(r"\s+", " ", text).translate(FIGURINES).replace("\0", "")
+    text = re.sub(r"(^|[\s(.\d])([KQRBN]) (?=x?[a-h][1-8])", r"\1\2", text)
+    return re.sub(r"\b0-0\b", "O-O", re.sub(r"\b0-0-0\b", "O-O-O", text))
+
+
+def styled(segs: list[dict]) -> tuple[str, list[list[int]]]:
+    """[{"text", "bold"}] -> the text and its bold ranges. They count as JavaScript does, in UTF-16 units."""
+    size = lambda s: len(s.encode("utf-16-le")) // 2
+    text, bold = "", []
+    for s in segs:
+        part = normalize(s["text"])
+        if s["bold"] and part.strip():
+            start = size(text)
+            end = start + size(part)
+            if bold and bold[-1][1] >= size(text.rstrip()):
+                start = bold.pop()[0]  # only a space between two bold parts: one range
+            bold.append([start, end])
+        text += part
+    lead, text = size(text) - size(text.lstrip()), text.strip()
+    bold = [[max(0, a - lead), min(size(text), b - lead)] for a, b in bold]
+    return text, [r for r in bold if r[1] > r[0]]
+
+
+def write_book(spec: dict, title: str, base_dir: Path, path: Path) -> Path:
+    """The .zip that Chess Books opens: its own library format (js/library.js there), with this one book.
+
+    manifest.json              the book's title and where its parts are
+    books/<id>/blocks.json     text, bold ranges and positions
+    books/<id>/img/...         the diagrams and pictures, as photographed
+
+    The id comes from the title, so a book that is digitized again replaces the earlier copy in Chess Books
+    and keeps its training record."""
+    book = lesson(spec, title)
+    name = title.strip().casefold()
+    if name in ("", "book", "new book"):  # not a name of its own: two such books must not replace each other
+        name = book["version"]
+    bid = "scan-" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
+    folder, blocks = f"books/{bid}/", []
+    part = path.with_suffix(".part")
+    with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+        for b in book["blocks"]:
+            out = {"t": b["t"], "text": "", "bold": [], "page": b["page"], "key": b["key"]}
+            if b.get("src"):
+                out.update({k: b[k] for k in ("fen", "flipped", "check") if b.get(k)}, scanned=True,
+                           text="Diagram" if b.get("fen") else "")
+                picture = Path(base_dir) / b["src"]
+                if picture.exists():
+                    out["img"] = f"{folder}img/{len(blocks) + 1}{picture.suffix.lower()}"
+                    z.write(picture, out["img"], zipfile.ZIP_STORED)
+            else:
+                out["text"], out["bold"] = styled(b["segs"])
+                if not out["text"]:
+                    continue
+            blocks.append(out)
+        z.writestr(folder + "blocks.json", json.dumps(blocks, ensure_ascii=False))
+        z.writestr("manifest.json", json.dumps({
+            "format": "chess-book-lessons-library", "version": 2, "shelf": None, "repertoires": [], "training": [],
+            "books": [{"id": bid, "title": title, "author": "", "kind": "scan", "version": book["version"],
+                       "settings": {"lang": "", "custom": {}, "overrides": {}}, "added": int(time.time() * 1000),
+                       "blockCount": len(blocks), "files": {"blocks": folder + "blocks.json"}}]}, ensure_ascii=False))
+    part.replace(path)
     return path

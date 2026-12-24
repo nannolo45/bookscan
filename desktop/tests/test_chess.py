@@ -1,6 +1,8 @@
 import json
 import sys
+import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -66,6 +68,44 @@ class Lesson(unittest.TestCase):
         self.assertEqual("".join(s["text"] for s in blocks[1]["segs"]),
                          "14.Nf3 a quiet move, and strong too. 15.Bb5 Nc6 16.O-O")
         self.assertEqual(blocks[1]["segs"][0], {"text": "14.Nf3", "bold": True})
+
+    def test_book_for_chess_books(self):
+        spec = {"kind": "chess", "pages": [{"page": 1, "blocks": [
+            {"type": "text", "box": [0, 0, 9, 9], "items": [
+                {"type": "heading", "text": "Game 1"}, {"type": "p", "text": "Now **12.♘ f3** **0-0** is best…"}]},
+            fig(src="images/a.jpg", fen="k7/8/8/8/8/8/8/K7 w - - 0 1", check="read only once"), fig(src="images/b.jpg")]}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "images").mkdir()
+            for n in "ab":
+                (tmp / "images" / f"{n}.jpg").write_bytes(b"jpg " + n.encode())
+            z = zipfile.ZipFile(chess.write_book(spec, "My Book", tmp, tmp / "x.zip"))
+            self.addCleanup(z.close)
+            manifest = json.loads(z.read("manifest.json"))
+            self.assertEqual((manifest["format"], manifest["version"]), ("chess-book-lessons-library", 2))
+            book = manifest["books"][0]
+            self.assertEqual((book["title"], book["kind"]), ("My Book", "scan"))
+            blocks = json.loads(z.read(book["files"]["blocks"]))
+            self.assertEqual([b["t"] for b in blocks], ["h2", "p", "diagram", "img"])
+            text = blocks[1]["text"]
+            self.assertEqual(text, "Now 12.Nf3 O-O is best...")
+            self.assertEqual([text[a:b] for a, b in blocks[1]["bold"]], ["12.Nf3 O-O"])
+            self.assertEqual(blocks[2]["check"], "read only once")
+            self.assertEqual([z.read(b["img"]) for b in blocks[2:]], [b"jpg a", b"jpg b"])
+
+    def ids(self, *titles):
+        out = []
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, t in enumerate(titles):
+                spec = {"pages": [{"page": 1, "blocks": [{"type": "text", "box": [0, 0, 9, 9], "items": [{"type": "p", "text": f"text {i}"}]}]}]}
+                with zipfile.ZipFile(chess.write_book(spec, t, Path(tmp), Path(tmp) / "x.zip")) as z:
+                    out.append(json.loads(z.read("manifest.json"))["books"][0]["id"])
+        return out
+
+    def test_same_title_same_book(self):
+        a, b, c, d = self.ids("My Book", "my book ", "Book", "Book")
+        self.assertEqual(a, b)      # digitized again
+        self.assertNotEqual(c, d)   # two books without a title
 
     def test_continues(self):
         self.assertTrue(chess.continues("so 14.Nf3", "Nc6 15.Bb5"))
