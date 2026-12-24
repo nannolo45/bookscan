@@ -1,0 +1,25 @@
+# One time only, on this branch: gives installed Chess Books 0.1.80 apps, which still look for updates here,
+# the first build of the app's own repository. Touches only ChessBooks.apk and chess-version.json.
+name: Hand Chess Books over
+on:
+  push:
+    branches: [claude/chess-books-handover]
+permissions:
+  contents: write
+jobs:
+  handover:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: 6f619409123124fbb3db443616844df37dfd468cdfb9454d20c43db1cad485d6
+    steps:
+      - run: |
+          set -euo pipefail
+          for f in ChessBooks.apk chess-version.json; do
+            curl -sSfLO "https://github.com/nannolo45/chess-books/releases/download/latest/$f"
+          done
+          echo "$SHA  ChessBooks.apk" | sha256sum -c
+          jq -e --arg s "$SHA" '.versionCode == 1001 and .sha256 == $s' chess-version.json
+          # The APK first: the apps check it against the small file
+          gh release upload latest ChessBooks.apk --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload latest chess-version.json --clobber --repo "$GITHUB_REPOSITORY"
