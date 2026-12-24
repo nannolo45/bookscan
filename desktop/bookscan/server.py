@@ -35,7 +35,7 @@ from flask import Response, Flask, abort, jsonify, request, send_file
 from . import __version__, pgns, repertoires
 from .pipeline import choose_engine
 from .pipeline import Job, run
-from .preprocess import PrepOptions
+from .preprocess import PrepOptions, link_or_copy
 
 CONFIG = Path.home() / ".bookscan" / "server.json"
 WORK = Path.home() / "bookscan_projects" / "server"
@@ -267,6 +267,10 @@ def create_job():
     # false: the pages are already cropped and straightened (the phone's document scanner),
     # so the server uses them as they are instead of cropping them a second time.
     crop = data.get("crop", True) is not False
+    # which pages are plain camera photos, when the book mixes them with scanned ones (newer phones say so)
+    raw_pages = data.get("raw_pages")
+    if not (isinstance(raw_pages, list) and all(isinstance(n, int) for n in raw_pages)):
+        raw_pages = None
     try:  # the last pages are a separate reference sheet: a PDF of their own
         sheet = max(0, min(8, int(data.get("sheet", 0))))
     except (TypeError, ValueError):
@@ -276,7 +280,7 @@ def create_job():
     job_id = uuid.uuid4().hex[:12]
     base = WORK / job_id
     (base / "photos").mkdir(parents=True)
-    JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "reader": reader, "kind": kind, "crop": crop, "sheet": sheet, "base": base, "state": "uploading",
+    JOBS[job_id] = {"id": job_id, "title": title, "lang": lang, "reader": reader, "kind": kind, "crop": crop, "raw_pages": raw_pages, "sheet": sheet, "base": base, "state": "uploading",
                     "log": [], "page": 0, "total": 0, "stage": 0, "results": {}, "error": None}
     save_job(JOBS[job_id])
     return jsonify(id=job_id), 201
@@ -306,7 +310,7 @@ def reuse_page(job_id, n, sha):
     stored = pages_dir() / f"{sha}.jpg"
     if not stored.exists():
         abort(404)
-    _link(stored, job["base"] / "photos" / f"{n:05d}.jpg")
+    link_or_copy(stored, job["base"] / "photos" / f"{n:05d}.jpg")
     return "", 204
 
 
@@ -316,19 +320,11 @@ def pages_dir() -> Path:
     return d
 
 
-def _link(src: Path, dst: Path) -> None:
-    dst.unlink(missing_ok=True)
-    try:
-        os.link(src, dst)  # no extra disk space
-    except OSError:
-        shutil.copyfile(src, dst)
-
-
 def keep_page(path: Path, sha: str) -> None:
     """Remember an uploaded page by its content, so later jobs needn't upload it again."""
     stored = pages_dir() / f"{sha}.jpg"
     if not stored.exists():
-        _link(path, stored)
+        link_or_copy(path, stored)
 
 
 def index_old_pages() -> None:
@@ -403,7 +399,7 @@ def delete_job(job_id):
     return "", 204
 
 
-def pairing_link() -> str:
+def pairinglink_or_copy() -> str:
     link = f"bookscan://pair?url={quote(PUBLIC_URL, safe='')}&token={quote(TOKEN, safe='')}"
     away = os.environ.get("BOOKSCAN_URL2", "").strip().rstrip("/")  # e.g. the Tailscale address
     return link + (f"&url2={quote(away, safe='')}" if away else "")
@@ -414,7 +410,7 @@ def pair_page():
     try:
         import qrcode
         import qrcode.image.svg
-        img = qrcode.make(pairing_link(), image_factory=qrcode.image.svg.SvgPathImage, box_size=12)
+        img = qrcode.make(pairinglink_or_copy(), image_factory=qrcode.image.svg.SvgPathImage, box_size=12)
         qr = img.to_string(encoding="unicode")
     except ImportError:
         qr = "<p>(Install the qrcode package to show a QR code here: pip install qrcode)</p>"
@@ -423,6 +419,20 @@ def pair_page():
 {qr}
 <p>Or type it in by hand:<br>Server address: <code>{PUBLIC_URL}</code><br>{"Away address: <code>" + os.environ["BOOKSCAN_URL2"].strip() + "</code><br>" if os.environ.get("BOOKSCAN_URL2", "").strip() else ""}Token: <code>{TOKEN}</code></p>
 <p>The phone must reach this computer: same Wi-Fi, or a VPN such as Tailscale when you are away.</p>""")
+
+
+AS_IS = PrepOptions(crop=False, split="no", dewarp=False)  # for pages the phone's scanner already cropped
+
+
+def photo_prep(job: dict):
+    """How each photo is cleaned: photo -> the PrepOptions to try. Only camera photos are cropped. An older phone
+    app can't tell which those are: a page already read as the scanner made it then stays that way."""
+    if not job.get("crop", True):
+        return None
+    raw = job.get("raw_pages")
+    if raw is None:
+        return lambda photo: [PrepOptions(), AS_IS]
+    return lambda photo: [PrepOptions() if int(photo.stem) in raw else AS_IS]
 
 
 def worker():
@@ -452,8 +462,8 @@ def worker():
                                      engine=os.environ.get("BOOKSCAN_ENGINE", "auto"),
                                      reader=job.get("reader", "ocr"), sheet_pages=job.get("sheet", 0),
                                      kind=job.get("kind", "general"),
-                                     prep=PrepOptions() if job.get("crop", True)
-                                     else PrepOptions(crop=False, split="no", dewarp=False),
+                                     prep=PrepOptions() if job.get("crop", True) else AS_IS,
+                                     photo_prep=photo_prep(job),
                                      api_key=os.environ.get("ANTHROPIC_API_KEY") or None), log=log)
             job["state"] = "done"
         except Exception as e:  # report to the phone
@@ -493,7 +503,7 @@ def main(argv=None) -> None:
     try:
         import qrcode
         q = qrcode.QRCode(border=1)
-        q.add_data(pairing_link())
+        q.add_data(pairinglink_or_copy())
         q.print_ascii(invert=True)
     except ImportError:
         pass

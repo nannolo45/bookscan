@@ -1,6 +1,7 @@
 """Client for bookscan-server (e.g. on a NAS): upload pages, wait, download results."""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import re
@@ -84,7 +85,11 @@ class Remote:
         for i, p in enumerate(photos, 1):
             log(f"0/4 Uploading page {i}/{len(photos)}")
             data = _as_jpeg(p)
-            self._retry(lambda: self._req("PUT", f"/api/jobs/{job}/pages/{i}", data, "image/jpeg"))
+            page = f"/api/jobs/{job}/pages/{i}"
+            try:  # the server keeps pages from earlier jobs: only send the ones it doesn't have
+                self._req("PUT", f"{page}/known/{hashlib.sha256(data).hexdigest()}")
+            except RemoteError:
+                self._retry(lambda: self._req("PUT", page, data, "image/jpeg"))
         self._req("POST", f"/api/jobs/{job}/start")
         last = ""
         while True:
@@ -114,7 +119,8 @@ class Remote:
             pass
         z = zipfile.ZipFile(io.BytesIO(self._req("GET", f"/api/jobs/{job}/files/zip", timeout=600)))
         digital = out_dir / "digital"
-        (digital / "lesson.json").unlink(missing_ok=True)  # an old one must not pass for this run's
+        for old in ("lesson.json", "report.json", "report.txt"):  # an old one must not pass for this run's
+            (digital / old).unlink(missing_ok=True)
         root = digital.resolve()
         for member in z.namelist():
             target = (digital / member).resolve()

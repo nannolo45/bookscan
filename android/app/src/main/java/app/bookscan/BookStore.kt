@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.UUID
 
 /** One book on disk: files/books/<id>/ with meta.json, pages/ and out/. */
@@ -30,8 +31,28 @@ data class Book(
         pagesDir.listFiles { f -> f.extension == "jpg" }?.sortedBy { it.name } ?: emptyList()
     fun isDigitized() = File(outDir, ".done").exists()
     fun markDigitized() = File(outDir, ".done").writeText("ok")
-    /** True if some pages are plain camera photos, not already cropped by the document scanner. */
-    fun hasRawPhotos() = File(dir, "raw_photos").exists()
+    /** The digitizing report the server made: what was read and what didn't work out. */
+    val report get() = File(outDir, "report.json")
+
+    /** Marks the pages that are plain camera photos, not already cropped by the document scanner: one SHA-256
+     *  per line, so that it still fits when pages move. Older versions wrote only "1": some page is one. */
+    private val rawMarker get() = File(dir, "raw_photos")
+    private fun rawLines() = rawMarker.takeIf { it.exists() }?.readLines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
+    fun addRaw(pages: List<File>) { rawMarker.writeText((rawLines() + pages.map { it.sha256() }).joinToString("\n")) }
+
+    /** Which pages (their SHA-256, in order) the server should still crop, as page numbers; null if only an
+     *  older version of the app marked them, so it isn't known which. */
+    fun rawPages(shas: List<String>): List<Int>? {
+        val raw = rawLines()
+        return if ("1" in raw) null else shas.indices.filter { shas[it] in raw }.map { it + 1 }
+    }
+}
+
+fun File.sha256(): String = inputStream().use { input ->
+    val md = MessageDigest.getInstance("SHA-256")
+    val buf = ByteArray(64 * 1024)
+    while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+    md.digest().joinToString("") { "%02x".format(it) }
 }
 
 class BookStore(private val context: Context) {
@@ -64,7 +85,7 @@ class BookStore(private val context: Context) {
     /** [raw]: camera photos (not from the document scanner) that the server should still crop and straighten. */
     fun addPages(book: Book, uris: List<Uri>, raw: Boolean = false) {
         book.pagesDir.mkdirs()
-        if (raw) File(book.dir, "raw_photos").writeText("1")
+        val added = mutableListOf<File>()
         var n = (book.pages().lastOrNull()?.nameWithoutExtension?.toIntOrNull() ?: 0)
         for (uri in uris) {
             n += 1
@@ -73,7 +94,9 @@ class BookStore(private val context: Context) {
                 target.outputStream().use { input.copyTo(it) }
             }
             uprightJpeg(target)
+            if (target.exists()) added += target
         }
+        if (raw) book.addRaw(added)
         File(book.outDir, ".done").delete() // pages changed: needs digitizing again
     }
 

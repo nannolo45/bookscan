@@ -189,7 +189,7 @@ function render() {
         <button class="card book" onclick="openBook('${b.id}')">
           <span class="cover" style="${b.pages.length ? `background-image:url('/api/books/${b.id}/thumb/${b.pages[0]}')` : ''}"></span>
           <span><b>${esc(b.title)}</b><span class="muted">${b.pages.length} pages · ${b.running ? 'Digitizing…' : b.done ? 'Ready to read' : 'Not digitized yet'}</span>
-          ${b.done ? `<span class="tags">${Object.keys(b.files).filter(k => !['md', 'pages', 'lesson'].includes(k)).map(k => `<span class="tag">${k.toUpperCase()}</span>`).join('')}</span>` : ''}</span>
+          ${b.done ? `<span class="tags">${Object.keys(b.files).filter(k => !['md', 'pages', 'lesson', 'report'].includes(k)).map(k => `<span class="tag">${k.toUpperCase()}</span>`).join('')}</span>` : ''}</span>
         </button>`).join('')}</div>` : `<div class="card empty">No books yet. Start with the button above.</div>`}
       <p class="muted" style="margin-top:28px">Books are kept in ${esc(S.folder)}</p>`;
   } else if (v.name === 'book') {
@@ -262,6 +262,7 @@ function render() {
         <div class="card export">
           ${f.lesson ? `<button class="btn primary" onclick="openBoard()">Study on a board</button>
           <span class="muted">Click any move to see it, ask Stockfish, train the exercises or copy the games as PGN.</span><hr class="sep">` : ''}
+          ${f.report ? `<button class="btn" onclick="showReport()">Digitizing report</button><hr class="sep">` : ''}
           <b>Export</b>
           ${dl('pdf', 'PDF', 'rebuilt pages')}${dl('epub', 'EPUB', 'e-reader')}${dl('html', 'HTML', 'web page')}${dl('md', 'Markdown', 'editable text')}${dl('scan', 'PDF', 'scanned pages')}
           ${f.pages ? `<button class="btn" onclick="proof(view.book)">Proofread pages</button>` : ''}
@@ -363,6 +364,19 @@ async function exportChat() {
     chatMsg = {ok:true, text:`${r.batches.length} batch${r.batches.length === 1 ? '' : 'es'} in ${r.folder}. Open "HOW TO USE.txt" there.`}; }
   catch (e) { chatMsg = {ok:false, text:'Could not export: ' + e.message.slice(0, 200)}; }
   render();
+}
+async function showReport() {
+  const r = await api('GET', `/books/${view.book.id}/out/${view.book.files.report}?t=${Date.now()}`);
+  const d = document.createElement('dialog');
+  const part = (level, head) => { const gs = r.groups.filter(g => g.level === level);
+    return gs.length ? `<div class="label">${head}</div>` + gs.map(g => `<p style="margin:0 0 12px"><b>${/[,–]/.test(g.pages) ? 'Pages' : 'Page'} ${esc(g.pages)}</b><br>${esc(g.title)}.
+      ${g.hint ? `<span class="muted">${esc(g.hint)}</span>` : ''}${g.details.length ? `<details class="muted"><summary>Details</summary>${g.details.map(esc).join('<br>')}</details>` : ''}</p>`).join('') : ''; };
+  d.style.width = 'min(560px,90vw)';
+  d.innerHTML = `<b>Digitizing report</b><p class="muted">${esc(r.made)} · ${esc(r.summary)}.${r.kept.length && r.read.length ? ` Read now: ${esc(r.read_pages)}.` : ''}</p>
+    <div style="max-height:60vh;overflow:auto">${r.groups.length ? part('problem', 'Problems') + part('check', 'Worth a look') : '<p class="ok">Everything worked: no problems on any page.</p>'}</div>
+    <div style="text-align:right;margin-top:10px"><button class="btn primary">Close</button></div>`;
+  document.body.appendChild(d); d.showModal();
+  d.onclose = () => d.remove(); d.querySelector('.btn').onclick = () => d.close();
 }
 function importDlg() {
   const d = document.createElement('dialog');

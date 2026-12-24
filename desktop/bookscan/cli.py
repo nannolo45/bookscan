@@ -69,6 +69,8 @@ def main(argv=None) -> None:
         outputs=("pdf",) if a.pdf_only else ("pdf", "md", "html", "epub"),
     )
     results = run(job)
+    if report := results.pop("report", None):
+        print("\n" + report.with_suffix(".txt").read_text(encoding="utf-8"))
     print("\nYour files:")
     for kind, path in results.items():
         print(f"  {kind:5s} {path}")

@@ -551,7 +551,7 @@ def render_one(pg: dict, base_dir: str, page, theme: dict, body: float) -> bytes
         return _render_page(pg, base_dir, page, theme, body)
 
 
-def render_pdf(spec: dict, base_dir: Path, out_pdf: Path, title: str, page=A4, theme=None, log=print) -> Path:
+def render_pdf(spec: dict, base_dir: Path, out_pdf: Path, title: str, page=A4, theme=None, log=print, report=None) -> Path:
     """Typeset the whole book. base_dir holds the figure crops named in the spec.
     On the server each page is made in a helper process: a page that crashes the PDF library
     is made again in a plain style instead of taking the server down."""
@@ -570,6 +570,8 @@ def render_pdf(spec: dict, base_dir: Path, out_pdf: Path, title: str, page=A4, t
             ok, data = iso.run(render_one, pg, str(base_dir), page, theme, body)
             if not ok:
                 log(f"  page {i}: could not be typeset ({data}); made in a plain style")
+                if report:
+                    report.add("typeset", int(pg.get("page", i)), data)
                 data = _plain_page(pg, str(base_dir), page, body)
             with pymupdf.open("pdf", data) as one:
                 doc.insert_pdf(one)

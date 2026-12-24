@@ -10,12 +10,21 @@ Steps for each photo:
 """
 from __future__ import annotations
 
+import hashlib
+import os
+import shutil
+import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
+
+# Part of the name cleaned pages are kept under. Raise it only when the clean-up gets clearly better:
+# every page image then changes, so Claude reads every book again.
+PREP_VERSION = 1
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp", ".heic", ".heif"}
 
@@ -48,8 +57,8 @@ def load_image(path: Path) -> np.ndarray:
             pillow_heif.register_heif_opener()
         except ImportError as e:
             raise RuntimeError("HEIC photos need: pip install pillow-heif") from e
-    img = Image.open(path)
-    img = ImageOps.exif_transpose(img).convert("RGB")
+    with Image.open(path) as f:
+        img = ImageOps.exif_transpose(f).convert("RGB")
     return cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
 
 
@@ -352,6 +361,45 @@ def prepare_photo(path: Path, opts: PrepOptions) -> list[np.ndarray]:
             img = warp_to_quad(img, quad)
     pages = split_spread(img, opts.split)
     return [enhance(dewarp(deskew(p)) if opts.dewarp else deskew(p), opts.enhance) for p in pages]
+
+
+def prepared_pages(photo: Path, opts: PrepOptions, ext: str, cache_dir: Path) -> list[Path]:
+    """The cleaned page image(s) of a photo, made once and kept by the photo's content. An unchanged
+    photo gives exactly the same files next time (also after an update of the image libraries), so
+    everything remembered about them, like Claude's reading, still fits."""
+    key = hashlib.sha256(photo.read_bytes() + f"|{opts!r}|{ext}|{PREP_VERSION}".encode()).hexdigest()
+    folder = Path(cache_dir) / key
+    if not folder.exists():
+        Path(cache_dir).mkdir(parents=True, exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(prefix="part-", dir=cache_dir))
+        try:
+            for k, img in enumerate(prepare_photo(photo, opts), 1):
+                save_page(img, tmp / f"{k}{ext}", opts.page_width_mm)
+            try:
+                tmp.rename(folder)
+            except OSError:
+                if not folder.exists():  # else: the same photo is in the book twice and was just made
+                    raise
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    os.utime(folder)
+    return sorted(folder.iterdir())
+
+
+def prune_prepared(cache_dir: Path, days: int = 120) -> None:
+    """Drop cleaned pages no book has used for a while (they can be made again from the photo)."""
+    old = time.time() - days * 86400
+    for d in Path(cache_dir).iterdir() if Path(cache_dir).exists() else []:
+        if d.stat().st_mtime < old:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def link_or_copy(src: Path, dst: Path) -> None:
+    dst.unlink(missing_ok=True)
+    try:
+        os.link(src, dst)  # no extra disk space
+    except OSError:
+        shutil.copyfile(src, dst)
 
 
 def save_page(img: np.ndarray, path: Path, page_width_mm: float) -> None:
