@@ -89,6 +89,16 @@ takes the pasted reply or the file and rebuilds the book with those pages.
 page to find its text, fix it and *Save and rebuild*: the PDF, HTML and EPUB are made again
 without reading the photos again. Checked and imported pages are kept when you digitize again.
 
+**Changed some photos?** Just digitize the book again. Pages are recognized by their picture, so
+only new or changed photos are cleaned, uploaded and read by Claude, even if pages moved; then
+the PDF, EPUB and HTML are put together again from all pages. A page Claude could not read last
+time is tried again too. (OCR done on the phone itself, without a server, always reads every page.)
+
+**Report.** Each run ends with a list of what did not work out, page by page: photos that could not be
+opened, pages Claude could not read, words marked [?], pages with nothing on them, diagrams that
+stayed photos. On the phone it is under Export on the book's page, in the desktop app it is
+**Digitizing report**, and it is saved as `digital/report.txt`.
+
 ## Other versions of a book
 
 The saved book keeps every table twice (as a real table and as a picture), so you can make

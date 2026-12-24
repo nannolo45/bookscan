@@ -77,7 +77,7 @@ def outputs(d: Path) -> dict:
     files = {}
     for kind, rel in (("pdf", f"{name}.pdf"), ("scan", f"{name} (scanned pages).pdf"), ("epub", f"{name}.epub"),
                       ("html", "digital/book.html"), ("md", "digital/book.md"), ("pages", "digital/pages.json"),
-                      ("lesson", "digital/lesson.json")):
+                      ("lesson", "digital/lesson.json"), ("report", "digital/report.json")):
         if (out / rel).exists():
             files[kind] = rel
     return files
@@ -415,7 +415,7 @@ def clean_pages(d: Path) -> list[Path]:
 
 def rebuild(d: Path) -> None:
     """Typeset the book again from its saved page spec plus the overrides (no OCR, no Claude)."""
-    from . import pagespec
+    from . import pagespec, report
     from .pipeline import build_outputs, merge_pages
     digital = d / "output" / "digital"
     spec = pagespec.load(digital / "pages.json")
@@ -424,6 +424,7 @@ def rebuild(d: Path) -> None:
     if m.get("kind", "general") != "general":
         spec["kind"] = m["kind"]
     build_outputs(spec, clean_pages(d), d / "output", m["title"], m.get("lang", "eng"))
+    report.corrected(digital, spec, overrides(d))
     (d / "output" / ".done").write_text("ok")
 
 

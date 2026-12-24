@@ -307,7 +307,7 @@ class _Isolated:
     def __init__(self):
         self.ex = None
 
-    def run(self, path: Path, rows, body_h: float, page_no: int, log=print, timeout: int = 180) -> dict:
+    def run(self, path: Path, rows, body_h: float, page_no: int, log=print, timeout: int = 180, report=None) -> dict:
         if not _isolate():
             return _spec_from_file(str(path), rows, body_h, page_no)
         if self.ex is None:
@@ -316,6 +316,8 @@ class _Isolated:
             return self.ex.submit(_spec_from_file, str(path), rows, body_h, page_no).result(timeout=timeout)
         except (BrokenProcessPool, FuturesTimeout, MemoryError) as e:
             log(f"  page {page_no}: layout failed ({type(e).__name__}); this page keeps plain text only")
+            if report:
+                report.add("layout", page_no, type(e).__name__)
             self.close(kill=True)
             return plain_page(rows, page_no)
 
@@ -345,22 +347,22 @@ def body_height(ocr_rows: list[list[dict]]) -> float:
     return float(np.median(hs)) if hs else 30.0
 
 
-def safe_page_spec(path: Path, rows: list[dict], body_h: float, page_no: int, log=print) -> dict:
+def safe_page_spec(path: Path, rows: list[dict], body_h: float, page_no: int, log=print, report=None) -> dict:
     iso = _Isolated()
     try:
-        return iso.run(path, rows, body_h, page_no, log)
+        return iso.run(path, rows, body_h, page_no, log, report=report)
     finally:
         iso.close()
 
 
-def book_spec(pages: list[Path], ocr_rows: list[list[dict]], log=print) -> dict:
+def book_spec(pages: list[Path], ocr_rows: list[list[dict]], log=print, report=None) -> dict:
     body_h = body_height(ocr_rows)
     out = []
     iso = _Isolated()
     try:
         for i, (p, rows) in enumerate(zip(pages, ocr_rows), 1):
             log(f"  laying out page {i}/{len(pages)}")
-            out.append(iso.run(p, rows, body_h, i, log))
+            out.append(iso.run(p, rows, body_h, i, log, report=report))
     finally:
         iso.close()
     return {"version": 2, "source": "OCR", "pages": out}

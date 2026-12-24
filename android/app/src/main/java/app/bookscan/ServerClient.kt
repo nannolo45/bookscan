@@ -3,6 +3,7 @@ package app.bookscan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -81,8 +82,23 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
         val out = book.outDir.apply { mkdirs() }
         val jobFile = File(out, "server_job.txt")
 
+        onProgress(Progress(0, 0, pages.size, "Looking for pages that changed"))
+        val shas = pages.map { it.sha256() }
+        val rawPages = book.rawPages(shas)
+        val body = JSONObject().put("title", book.title).put("lang", tesseractLang(book.language)).put("reader", reader)
+            .put("crop", rawPages == null || rawPages.isNotEmpty()).put("sheet", book.sheet).put("kind", book.kind)
+            .apply { if (rawPages != null) put("raw_pages", JSONArray(rawPages)) }.toString()
+        val order = MessageDigest.getInstance("SHA-256").digest((body + shas.joinToString()).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
         // A job started earlier (the app was closed meanwhile) may still be running or done.
-        var jobId = jobFile.takeIf { it.exists() }?.readText()?.trim()
+        // It only counts if it was for these same pages: otherwise the changed ones would be missing.
+        val saved = jobFile.takeIf { it.exists() }?.readLines().orEmpty()
+        var jobId = saved.getOrNull(0)?.trim()
+        if (jobId != null && saved.getOrNull(1).let { it != null && it != order }) {
+            runCatching { request("DELETE", "/api/jobs/$jobId") }
+            jobId = null
+        }
         if (jobId != null) {
             val state = runCatching { status(jobId!!).optString("state") }.getOrNull()
             if (state !in setOf("queued", "processing", "done")) jobId = null
@@ -90,14 +106,11 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
         if (jobId == null) {
             if (book.isChess && !ping().chess)
                 throw IOException("Your server is too old for chess books. Recreate its container to update it, then try again.")
-            val body = JSONObject().put("title", book.title).put("lang", tesseractLang(book.language)).put("reader", reader)
-                .put("crop", book.hasRawPhotos()).put("sheet", book.sheet).put("kind", book.kind).toString()
             jobId = JSONObject(request("POST", "/api/jobs", body.toByteArray(), "application/json").decodeToString())
                 .getString("id")
             pages.forEachIndexed { i, f ->
                 onProgress(Progress(0, i + 1, pages.size, "Sending page ${i + 1} of ${pages.size}"))
-                val bytes = f.readBytes()
-                val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                val sha = shas[i]
                 // The server keeps pages from earlier jobs: only upload the ones it doesn't have.
                 val known = try {
                     retry { request("PUT", "/api/jobs/$jobId/pages/${i + 1}/known/$sha") }; true
@@ -105,10 +118,10 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
                     if (e.message?.contains("answered 404") != true) throw e
                     false
                 }
-                if (!known) retry { request("PUT", "/api/jobs/$jobId/pages/${i + 1}", bytes, "image/jpeg") }
+                if (!known) retry { request("PUT", "/api/jobs/$jobId/pages/${i + 1}", f.readBytes(), "image/jpeg") }
             }
             request("POST", "/api/jobs/$jobId/start")
-            jobFile.writeText(jobId)
+            jobFile.writeText("$jobId\n$order")
         }
 
         var offlineSince = 0L
@@ -148,7 +161,8 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
             runCatching { download("/api/jobs/$jobId/files/$kind", f) }.onSuccess { results += f }
         }
         // Unpack the text and images so the app can show them.
-        book.lesson.delete()  // an old one must not pass for this run's
+        book.lesson.delete()  // old ones must not pass for this run's
+        book.report.delete()
         results.firstOrNull { it.extension == "zip" }?.let { unzip(it, out) }
         runCatching { request("DELETE", "/api/jobs/$jobId") }
         jobFile.delete()

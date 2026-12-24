@@ -449,6 +449,9 @@ fun ResultScreen(vm: BookViewModel, book: Book) {
     val sheetPdf = files.firstOrNull { it.name.endsWith("(reference sheet).pdf") }
     var showVersions by remember { mutableStateOf(false) }
     if (showVersions) VersionsDialog(book) { showVersions = false }
+    val report = remember(book) { Report.load(book) }
+    var showReport by remember { mutableStateOf(false) }
+    if (showReport && report != null) ReportDialog(report) { showReport = false }
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         TopAppBar(
@@ -500,6 +503,13 @@ fun ResultScreen(vm: BookViewModel, book: Book) {
             }
             if (book.lesson.exists()) Button({ vm.go(Screen.Board(book.id)) }, Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp),
                 shape = RoundedCornerShape(14.dp)) { Text("Study on a board", fontSize = 16.sp) }
+            if (report != null) TextButton({ showReport = true }, Modifier.fillMaxWidth()) {
+                Text(when (report.issuePages) {
+                    0 -> "Report: no problems"
+                    1 -> "Report: 1 page to check"
+                    else -> "Report: ${report.issuePages} pages to check"
+                })
+            }
             if (sheetPdf != null) TextButton({ share(context, sheetPdf) }, Modifier.fillMaxWidth()) {
                 Text("Share the reference sheet (PDF)")
             }

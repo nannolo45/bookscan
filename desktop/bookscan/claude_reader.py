@@ -311,64 +311,104 @@ def check_claude_code() -> str | None:
 
 # ------------------------------------------------------------------ the whole book
 
+def _reading_name(page: Path, kind: str) -> str:
+    # a chess book is read with other instructions, so its readings are kept apart
+    return hashlib.sha256(page.read_bytes()).hexdigest() + ("" if kind == "general" else f"-{kind}")
+
+
+def reading_file(cache_dir: Path, page: Path, kind: str = "general") -> Path:
+    """Where Claude's reading of this page image is kept."""
+    return Path(cache_dir) / f"{_reading_name(page, kind)}.json"
+
+
+def _saved_reading(path: Path | None) -> dict | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path and path.exists() else None
+    except ValueError:
+        return None
+
+
 def read_book(pages: list[Path], mode: str, api_key: str | None = None, log=print,
               fallback=None, workers: int | None = None, cache_dir: Path | None = None,
-              kind: str = "general") -> dict:
+              kind: str = "general", report=None, skip=()) -> dict:
     """Read every page; a page Claude can't read falls back to fallback(i) (the OCR spec).
 
     Each reading is saved in cache_dir as soon as it arrives (keyed by the page image), so an
-    interrupted run, or the same pages digitized again, never asks Claude twice for a page."""
-    client = _client(api_key) if mode == "claude" else None
-    result: list[dict | None] = [None] * len(pages)
-    done = [0]
-    # a chess book is read with other instructions, so its readings are kept apart
-    suffix = "" if kind == "general" else f"-{kind}"
-    keys = [hashlib.sha256(p.read_bytes()).hexdigest() + suffix for p in pages]
+    interrupted run, or the same pages digitized again, never asks Claude twice for a page.
+    skip: indexes of pages with nothing to read. report: a report.Report to fill in."""
+    names = [_reading_name(p, kind) for p in pages]
+    result: list[dict | None] = [{"blocks": []} if i in skip else None for i in range(len(pages))]
     if cache_dir:
         cache_dir = Path(cache_dir)
         cache_dir.mkdir(parents=True, exist_ok=True)
-        missing = [i for i in range(len(pages)) if not (cache_dir / f"{keys[i]}.json").exists()]
-        if missing and mode == "claude-code" and kind == "general":
-            n = recover_from_transcripts([pages[i] for i in missing], [keys[i] for i in missing], cache_dir, log)
-            if n:
-                log(f"  recovered {n} pages Claude had already read")
+
+    def load_saved() -> list[int]:
+        """Fill in the pages read before; returns the ones still to read."""
+        for i, pg in enumerate(result):
+            if pg is None and cache_dir:
+                result[i] = _saved_reading(cache_dir / f"{names[i]}.json")
+        return [i for i, pg in enumerate(result) if pg is None]
+
+    todo = load_saved()
+    if todo and cache_dir and mode == "claude-code" and kind == "general":
+        n = recover_from_transcripts([pages[i] for i in todo], [names[i] for i in todo], cache_dir, log)
+        if n:
+            log(f"  recovered {n} pages Claude had already read")
+            todo = load_saved()
+    kept = len(pages) - len(skip) - len(todo)
+    if report:
+        report.kept += [i + 1 for i in range(len(pages)) if i not in todo and i not in skip]
+    if not todo:
+        log(f"2/4 No page changed: all {kept} were already read")
+    elif kept:
+        log(f"2/4 Claude is reading {len(todo)} new or changed page{"" if len(todo) == 1 else "s"} ({kept} already read)")
+    else:
+        log("2/4 Claude is reading the pages")
+    client = _client(api_key) if todo and mode == "claude" else None
+    done = [0]
 
     def one(i):
-        cached = cache_dir / f"{keys[i]}.json" if cache_dir else None
-        if cached and cached.exists():
-            try:
-                pg = json.loads(cached.read_text(encoding="utf-8"))
-            except ValueError:
-                pg = None
-        else:
-            pg = None
-        if pg is None:
-            try:
-                pg = (read_page_api(client, pages[i], kind) if mode == "claude"
-                      else read_page_cc(pages[i], kind=kind))
-                if cached:
-                    tmp = cached.with_suffix(".part")
-                    tmp.write_text(json.dumps(pg, ensure_ascii=False), encoding="utf-8")
-                    tmp.replace(cached)
-            except Exception as e:
-                log(f"  page {i + 1}: Claude could not read it ({str(e)[:160]}); using the OCR reading")
-                pg = fallback(i) if fallback else {"blocks": []}
-        pg = dict(pg)
-        pg["page"] = i + 1
+        try:
+            pg = (read_page_api(client, pages[i], kind) if mode == "claude"
+                  else read_page_cc(pages[i], kind=kind))
+            if cache_dir:
+                cached = cache_dir / f"{names[i]}.json"
+                tmp = cached.with_suffix(".part")
+                tmp.write_text(json.dumps(pg, ensure_ascii=False), encoding="utf-8")
+                tmp.replace(cached)
+            if report:
+                report.read.append(i + 1)
+        except Exception as e:
+            log(f"  page {i + 1}: Claude could not read it ({str(e)[:160]}); using the OCR reading")
+            if report:
+                report.add("reading", i + 1, e)
+            pg = fallback(i) if fallback else {"blocks": []}
         result[i] = pg
         done[0] += 1
-        log(f"  Claude reading page {done[0]}/{len(pages)}")
+        log(f"  Claude reading page {done[0]}/{len(todo)}")
 
     with ThreadPoolExecutor(workers or (4 if mode == "claude" else 2)) as pool:
-        list(pool.map(one, range(len(pages))))
-    return {"version": 2, "source": "Claude", "pages": result}
+        list(pool.map(one, todo))
+    return {"version": 2, "source": "Claude", "pages": [dict(pg, page=i + 1) for i, pg in enumerate(result)]}
 
 
-def _fingerprint(img: np.ndarray | None) -> np.ndarray | None:
+SAME_PICTURE = 2.0  # grey levels
+
+
+def _fingerprint(img: np.ndarray | None, size: tuple[int, int] = (48, 64)) -> np.ndarray | None:
     if img is None:
         return None
     g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
-    return cv2.resize(g, (48, 64), interpolation=cv2.INTER_AREA).astype(np.float32)
+    return cv2.resize(g, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+
+
+def same_picture(a: np.ndarray | None, b: np.ndarray | None) -> bool:
+    """Is this the same photo (perhaps resized and compressed again)? Not merely the same page: a page
+    photographed again is new, and its old reading must not come back."""
+    if a is None or b is None:
+        return False
+    size = (480, 640)
+    return float(np.abs(_fingerprint(a, size) - _fingerprint(b, size)).mean()) < SAME_PICTURE
 
 
 def _walk(obj):
@@ -430,7 +470,8 @@ def recover_from_transcripts(pages: list[Path], keys: list[str], cache_dir: Path
             continue
         if not image or not page:
             continue
-        fp = _fingerprint(cv2.imdecode(np.frombuffer(image, np.uint8), cv2.IMREAD_COLOR))
+        seen = cv2.imdecode(np.frombuffer(image, np.uint8), cv2.IMREAD_COLOR)
+        fp = _fingerprint(seen)
         if fp is None:
             continue
         diffs = np.abs(stack - fp).mean(axis=(1, 2))
@@ -438,7 +479,8 @@ def recover_from_transcripts(pages: list[Path], keys: list[str], cache_dir: Path
         i, d = int(order[0]), float(diffs[order[0]])
         second = float(diffs[order[1]]) if len(order) > 1 else 1e9
         # Same picture: nearly identical, and clearly closer than any other page.
-        if d < 6 and d < 0.5 * second and (i not in best or d < best[i][0]):
+        if d < 6 and d < 0.5 * second and (i not in best or d < best[i][0]) \
+                and same_picture(seen, cv2.imdecode(np.fromfile(str(pages[i]), np.uint8), cv2.IMREAD_COLOR)):
             try:
                 cleaned = clean_page(page)
             except Exception:
@@ -589,10 +631,10 @@ def _ask_cc(image: Path, prompt: str, schema: dict, timeout: int = 900) -> dict:
 
 
 def redraw_figures(spec: dict, base_dir: Path, mode: str, api_key: str | None = None, log=print,
-                   cache_dir: Path | None = None, workers: int | None = None) -> int:
+                   cache_dir: Path | None = None, workers: int | None = None, report=None) -> int:
     """Diagrams become vector drawings (an .svg next to the photo crop); photos stay photos. Each answer is
     cached by the picture, so a rebuild never asks twice. Returns how many were redrawn."""
-    figs = [b for pg in spec["pages"] for b in pg.get("blocks", [])
+    figs = [(int(pg["page"]), b) for pg in spec["pages"] for b in pg.get("blocks", [])
             if b.get("type") == "figure" and b.get("src") and not b.get("full")]
     if not figs:
         return 0
@@ -601,7 +643,8 @@ def redraw_figures(spec: dict, base_dir: Path, mode: str, api_key: str | None = 
     cache.mkdir(parents=True, exist_ok=True)
     done, drawn = [0], [0]
 
-    def one(b):
+    def one(item):
+        n, b = item
         img = Path(base_dir) / b["src"]
         key = hashlib.sha256(img.read_bytes()).hexdigest()
         cached = cache / f"{key}.json"
@@ -617,8 +660,12 @@ def redraw_figures(spec: dict, base_dir: Path, mode: str, api_key: str | None = 
                 svg_path.write_text(svg, encoding="utf-8")
                 b["svg"] = str(Path(b["src"]).with_suffix(".svg").as_posix())
                 drawn[0] += 1
+            elif ans.get("kind") == "diagram" and report:
+                report.add("picture", n, "Claude's drawing could not be used")
         except Exception as e:
             log(f"  picture {b['src']}: kept as a photo ({str(e)[:120]})")
+            if report:
+                report.add("picture", n, f"{e} (tried again next time)")
         done[0] += 1
         log(f"  Claude looking at picture {done[0]}/{len(figs)}")
 
