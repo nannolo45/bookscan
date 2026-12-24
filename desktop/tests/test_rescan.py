@@ -47,7 +47,7 @@ class Rescan(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def claude(self, image, model=None, timeout=0, kind="general"):
+    def claude(self, image, model=None, timeout=0, kind="general", text=""):
         n = int(image.stem.split("_")[1])
         self.asked.append(n)
         answer = self.answers.get(n, PAGE)

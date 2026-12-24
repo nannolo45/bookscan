@@ -1,9 +1,11 @@
-"""Command line: bookscan PHOTOS_FOLDER -o OUTPUT_FOLDER [options]"""
+"""Command line: bookscan PHOTOS_FOLDER_OR_PDF -o OUTPUT_FOLDER [options]"""
 from __future__ import annotations
 
 import argparse
+import shutil
 from pathlib import Path
 
+from . import pdfpages
 from .pipeline import Job, run
 from .preprocess import PrepOptions
 
@@ -37,7 +39,8 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(
         prog="bookscan",
         description="Turn photos of book pages into a searchable PDF, Markdown, HTML and EPUB.")
-    ap.add_argument("photos", type=Path, help="folder with the page photos, in page order by file name")
+    ap.add_argument("photos", type=Path, help="folder with the page photos, in page order by file name; or a PDF of the book")
+    ap.add_argument("--pages", default=None, help="with a PDF: only these of its pages, e.g. 12-40,55")
     ap.add_argument("-o", "--out", type=Path, help="output folder (default: <photos>_digital)")
     ap.add_argument("-t", "--title", default=None, help="book title (default: folder name)")
     ap.add_argument("-l", "--lang", default="eng",
@@ -60,9 +63,23 @@ def main(argv=None) -> None:
                     help="chess: read moves and diagrams as chess and make a .zip for the Chess Books app")
     a = ap.parse_args(argv)
 
-    out = a.out or a.photos.with_name(a.photos.name + "_digital")
+    name = a.photos.stem if a.photos.is_file() else a.photos.name
+    out = a.out or a.photos.with_name(name + "_digital")
+    photos_dir, pdf_pages = a.photos, {}
+    if a.photos.is_file():
+        try:
+            numbers = pdfpages.parse_pages(a.pages, pdfpages.page_count(a.photos))
+        except ValueError as e:
+            ap.error(str(e))
+        photos_dir = out / "pages from the PDF"
+        shutil.rmtree(photos_dir, ignore_errors=True)
+        photos_dir.mkdir(parents=True)
+        files = [(n, photos_dir / f"{n:05d}.jpg") for n in numbers]
+        print(f"Opening {len(files)} pages of the PDF")
+        pdfpages.render_pages(a.photos, files)
+        pdf_pages = {f.name: pdfpages.PdfPage(a.photos, n) for n, f in files}
     job = Job(
-        photos_dir=a.photos, out_dir=out, title=a.title or a.photos.name, languages=a.lang,
+        photos_dir=photos_dir, pdf_pages=pdf_pages, out_dir=out, title=a.title or name, languages=a.lang,
         engine=a.engine, reader=a.reader, kind=a.kind,
         prep=PrepOptions(crop=not a.no_crop, split=a.split, enhance=a.enhance,
                          page_width_mm=a.page_width_mm, rotate=a.rotate),

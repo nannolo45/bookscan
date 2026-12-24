@@ -93,7 +93,16 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <input type="text" id="dlgInput" placeholder="Title" autofocus>
 <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="ok" id="dlgOk">Create</button></div>
 </form></dialog>
-<input type="file" id="pickFiles" multiple accept="image/*,.heic,.heif" class="hidden">
+<dialog id="pdfDlg"><form method="dialog" style="display:grid;gap:14px">
+<h2>Book from a PDF</h2>
+<label style="display:grid;gap:4px">Title<input type="text" id="pdfTitle"></label>
+<label style="display:grid;gap:4px">Pages of the PDF<input type="text" id="pdfPages" placeholder="All, or for example 12-40, 55">
+<span class="muted">Claude reads every page you add, so try a few first and leave out what you don't need.</span></label>
+<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="pdfChess" style="width:18px;height:18px"> Chess book</label>
+<div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="ok">Create</button></div>
+</form></dialog>
+<input type="file" id="pickFiles" multiple accept="image/*,.heic,.heif,.pdf" class="hidden">
+<input type="file" id="pickPdf" accept=".pdf,application/pdf" class="hidden">
 <input type="file" id="pickFolder" webkitdirectory multiple class="hidden">
 
 <script>
@@ -103,6 +112,7 @@ const I = {
   plus:'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>',
   folder:'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h6l2 2h10v11H3z"/></svg>',
   photos:'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/></svg>',
+  pdf:'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
   check:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><path d="M7.5 12.5l3 3 6-6"/></svg>',
   spin:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2"><circle cx="12" cy="12" r="10" stroke-dasharray="40 30"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="1s" repeatCount="indefinite"/></circle></svg>',
   todo:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--field)" stroke-width="2"><circle cx="12" cy="12" r="10"/></svg>',
@@ -142,10 +152,22 @@ function ask(title, initial, okLabel) {
   });
 }
 
-async function upload(id, files) {
-  files = [...files].filter(f => /\.(jpe?g|png|tiff?|webp|bmp|heic|heif)$/i.test(f.name));
-  if (!files.length) return;
+async function upload(id, files, pages) {
   const status = $('#uploadStatus');
+  for (const f of [...files].filter(f => /\.pdf$/i.test(f.name))) {
+    const fd = new FormData();
+    fd.append('pages', pages || ''); fd.append('photo', f, f.name);
+    if (status) { status.className = 'muted'; status.textContent = `Opening ${f.name}… A long book takes a few minutes.`; }
+    try { view.book = await api('POST', `/api/books/${id}/photos`, fd); }
+    catch (e) {
+      let m = e.message; try { m = JSON.parse(m).error || m; } catch (_) {}
+      if (status) { status.className = 'bad'; status.textContent = `${f.name}: ${m.slice(0, 300)}`; }
+      return;
+    }
+  }
+  const pdfs = [...files].some(f => /\.pdf$/i.test(f.name));
+  files = [...files].filter(f => /\.(jpe?g|png|tiff?|webp|bmp|heic|heif)$/i.test(f.name));
+  if (!files.length) { if (pdfs) render(); return; }
   for (let i = 0; i < files.length; i += 20) {
     const fd = new FormData();
     files.slice(i, i + 20).forEach(f => fd.append('photo', f, f.webkitRelativePath || f.name));
@@ -167,6 +189,26 @@ async function newBook(thenPick) {
   await load(); go({name:'book', book:b}); if (thenPick) pick(thenPick === 'folder');
 }
 
+function newPdfBook() {
+  const input = $('#pickPdf');
+  input.value = ''; input.click();
+  input.onchange = () => {
+    const f = input.files[0]; if (!f) return;
+    const d = $('#pdfDlg');
+    $('#pdfTitle').value = f.name.replace(/\.pdf$/i, '').replace(/_+/g, ' ');
+    $('#pdfPages').value = ''; $('#pdfChess').checked = S.settings.reader !== 'ocr';
+    d.returnValue = ''; d.showModal();
+    d.onclose = async () => {
+      if (d.returnValue !== 'ok') return;
+      const pages = $('#pdfPages').value, chess = $('#pdfChess').checked;
+      let b = await api('POST', '/api/books', {title: $('#pdfTitle').value.trim() || 'New book'});
+      if (chess) b = await api('PATCH', `/api/books/${b.id}`, {kind:'chess'});
+      go({name:'book', book:b});
+      upload(b.id, [f], pages);
+    };
+  };
+}
+
 async function openBook(id) {
   const b = await api('GET', `/api/books/${id}`);
   if (b.running) return go({name:'progress', book:b});
@@ -178,10 +220,11 @@ function render() {
   if (v.name === 'library') {
     a.innerHTML = `
       <div class="top"><h1 class="grow">Bookscan</h1><button class="icon" aria-label="Settings" onclick="go({name:'settings'})">${I.gear}</button></div>
-      <p class="sub">Photograph a book page by page. Get a searchable PDF, editable text and every picture.</p>
+      <p class="sub">Photograph a book page by page, or start from a PDF. Get a searchable PDF, editable text and every picture.</p>
       <div class="toolbar">
         <button class="btn primary" onclick="newBook('folder')">${I.folder} New book from a folder of photos</button>
         <button class="btn" onclick="newBook('files')">${I.photos} New book from photos</button>
+        <button class="btn" onclick="newPdfBook()">${I.pdf} New book from a PDF</button>
       </div>
       <div class="label">Your books</div>
       ${S.books.length ? `<div class="grid-books">${S.books.map(b => `
@@ -201,7 +244,7 @@ function render() {
       <p class="sub">${b.pages.length} pages · drag pages to reorder · hover a page to remove it</p>
       <div class="toolbar">
         <button class="btn" onclick="pick(true)">${I.folder} Add a folder</button>
-        <button class="btn" onclick="pick(false)">${I.plus} Add photos</button>
+        <button class="btn" onclick="pick(false)">${I.plus} Add photos or a PDF</button>
         <select aria-label="Language" onchange="setLang(this.value)">${Object.entries(S.langs).map(([k, n]) => `<option value="${k}" ${k === b.lang ? 'selected' : ''}>${n}</option>`).join('')}</select>
         <select aria-label="How to read the words" title="How to read the words" onchange="setReader(this.value)">
           ${READERS.map(([k, n]) => `<option value="${k}" ${b.reader === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
@@ -219,7 +262,7 @@ function render() {
         <div class="page" draggable="true" data-name="${p}">
           <div class="img" style="background-image:url('/api/books/${b.id}/thumb/${p}')"></div>
           <button class="x" aria-label="Remove page ${i + 1}" onclick="delPage('${p}')">✕</button>${i + 1}</div>`).join('')}</div>`
-        : `<div class="drop" id="drop">Drop photos or a folder here, or use the buttons above.<br><span class="muted">Pages are ordered by file name, so camera names like DSC_0101 work as they are.</span></div>`}`;
+        : `<div class="drop" id="drop">Drop photos, a folder or a PDF here, or use the buttons above.<br><span class="muted">Pages are ordered by file name, so camera names like DSC_0101 work as they are.</span></div>`}`;
     wireDrag();
   } else if (v.name === 'progress') {
     const p = v.p || {stage:0, page:0, total:v.book.pages.length, message:'Starting'};

@@ -3,6 +3,7 @@
 Digitize books with your phone: scan pages, get a searchable PDF, an EPUB and HTML/Markdown with every picture.
 
 * Scanning uses Google's on-device document scanner (edge detection, perspective fix, clean-up, gallery import).
+* A book that already is a PDF can be opened instead: its pages become the pages of the book.
 * Text is read on the phone with ML Kit (Latin script: English, Italian, French, German, Spanish...). No internet needed after install.
 * Pictures, maps, diagrams and tables are cut out as images and placed in reading order.
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import re
 import time
 import urllib.error
@@ -11,6 +12,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from .pdfpages import PdfPage, sha256
 from .pipeline import safe_name
 
 
@@ -23,11 +25,13 @@ class Remote:
         self.url = url.rstrip("/")
         self.token = token
 
-    def _req(self, method: str, path: str, body: bytes | None = None, ctype: str | None = None, timeout=120) -> bytes:
+    def _req(self, method: str, path: str, body=None, ctype: str | None = None, timeout=120) -> bytes:
         req = urllib.request.Request(self.url + path, data=body, method=method)
         req.add_header("Authorization", f"Bearer {self.token}")
         if ctype:
             req.add_header("Content-Type", ctype)
+        if hasattr(body, "read"):  # a file, sent as it is read
+            req.add_header("Content-Length", str(os.fstat(body.fileno()).st_size))
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.read()
@@ -50,14 +54,37 @@ class Remote:
     def ping(self) -> dict:
         return json.loads(self._req("GET", "/api/ping", timeout=10))
 
+    def _send_pdf(self, pdf: Path, sha: str, log) -> None:
+        try:
+            self._req("GET", f"/api/pdfs/{sha}")
+            return  # sent before
+        except RemoteError:
+            pass
+
+        def send():
+            with open(pdf, "rb") as f:
+                self._req("PUT", f"/api/pdfs/{sha}", f, "application/pdf", timeout=1800)
+        log("0/4 Uploading the PDF")
+        self._retry(send)
+
     def digitize(self, photos: list[Path], out_dir: Path, title: str, lang: str, log=print,
-                 reader: str = "ocr", kind: str = "general") -> dict[str, Path]:
+                 reader: str = "ocr", kind: str = "general",
+                 pdf_pages: dict[str, PdfPage] | None = None) -> dict[str, Path]:
         if kind != "general" and kind not in self.ping().get("kinds", []):
             raise RemoteError("Your server is too old for chess books. Update it (recreate the container), then try again.")
+        from_pdf = {}  # page number -> [PDF, its page]: the server opens the PDF itself, for the text in it
+        if pdf_pages and self.ping().get("pdf"):  # an older server gets pictures of the pages
+            shas = {f: sha256(f) for f in {p.pdf for p in pdf_pages.values()}}
+            for f, sha in shas.items():
+                self._send_pdf(f, sha, log)
+            from_pdf = {str(i): [shas[src.pdf], src.number] for i, p in enumerate(photos, 1) if (src := pdf_pages.get(p.name))}
         job = json.loads(self._req("POST", "/api/jobs",
-                                   json.dumps({"title": title, "lang": lang, "reader": reader, "kind": kind}).encode(),
+                                   json.dumps({"title": title, "lang": lang, "reader": reader, "kind": kind,
+                                               "pdf_pages": from_pdf}).encode(),
                                    "application/json"))["id"]
         for i, p in enumerate(photos, 1):
+            if str(i) in from_pdf:
+                continue
             log(f"0/4 Uploading page {i}/{len(photos)}")
             data = _as_jpeg(p)
             page = f"/api/jobs/{job}/pages/{i}"

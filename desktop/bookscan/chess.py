@@ -23,6 +23,7 @@ import json
 import re
 import time
 import zipfile
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
@@ -263,6 +264,32 @@ def read_boards(spec: dict, pages: list[Path], ask, log=print, cache_dir: Path |
         list(pool.map(one, todo))
     boards = [b for _, b in todo if b.get("is_board")]
     return {"boards": len(boards), "check": sum(1 for b in boards if b.get("check"))}
+
+
+# ------------------------------------------------------------------ against the text of a PDF
+
+def _squares(text: str) -> Counter:
+    """The squares moved to. Only those are compared: a PDF often has its piece symbols as odd characters."""
+    return Counter(re.findall(r"[a-h][1-8](?!\d)", text))
+
+
+def compare_moves(page: dict, text: str) -> str | None:
+    """What is different between the moves read on a page and the characters in the PDF, if anything."""
+    parts = []
+    for b in page.get("blocks", []):
+        parts += [b.get("text", "")] + [it.get("text", "") for it in b.get("items", [])]
+        parts += [str(c) for row in b.get("header", []) + b.get("rows", []) + b.get("entries", []) for c in row]
+    read, printed = _squares("\n".join(parts)), _squares(text)
+    extra, missed = read - printed, printed - read
+    if extra.total() > 0.3 * read.total():
+        return None  # the PDF's characters are not what is printed: nothing to compare with
+    names = lambda c: ", ".join(f"{sq} (x{n})" if n > 1 else sq for sq, n in sorted(c.items())[:6]) + (" and more" if len(c) > 6 else "")
+    if extra:
+        return f"read a move to {names(extra)}, which the PDF's own text does not have" + \
+            (f"; it has {names(missed)} instead" if missed else "")
+    if missed.total() > max(5, 0.1 * printed.total()):  # a few can be labels inside a diagram
+        return f"{missed.total()} moves in the PDF's own text were not read: to {names(missed)}"
+    return None
 
 
 # ------------------------------------------------------------------ the book for Chess Books

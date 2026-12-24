@@ -35,11 +35,11 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
 
     private class Unreachable(cause: IOException) : IOException(cause.message, cause)
 
-    data class Info(val version: String, val engine: String, val chess: Boolean)
+    data class Info(val version: String, val engine: String, val chess: Boolean, val pdf: Boolean)
 
     suspend fun ping(): Info = withContext(Dispatchers.IO) {
         val j = JSONObject(request("GET", "/api/ping").decodeToString())
-        Info(j.optString("version"), j.optString("engine"), j.optJSONArray("kinds")?.toString()?.contains("chess") == true)
+        Info(j.optString("version"), j.optString("engine"), j.optJSONArray("kinds")?.toString()?.contains("chess") == true, j.optBoolean("pdf"))
     }
 
     /** Asks the server to try the chosen Claude reader. Returns a message to show. */
@@ -57,9 +57,17 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
         onProgress(Progress(0, 0, pages.size, "Looking for pages that changed"))
         val shas = pages.map { it.sha256() }
         val rawPages = book.rawPages(shas)
+        // Pages of a PDF: the server gets the PDF and makes the pictures itself. An older server gets ours.
+        val known = book.pdfPages()
+        val fromPdf = shas.mapIndexedNotNull { i, sha -> known[sha]?.let { i to it } }.toMap()
+            .let { if (it.isNotEmpty() && ping().pdf) it else emptyMap() }
         val body = JSONObject().put("title", book.title).put("lang", tesseractLang(book.language)).put("reader", reader)
             .put("crop", rawPages == null || rawPages.isNotEmpty()).put("sheet", book.sheet).put("kind", book.kind)
-            .apply { if (rawPages != null) put("raw_pages", JSONArray(rawPages)) }.toString()
+            .apply {
+                if (rawPages != null) put("raw_pages", JSONArray(rawPages))
+                if (fromPdf.isNotEmpty())
+                    put("pdf_pages", JSONObject().apply { fromPdf.forEach { (i, p) -> put("${i + 1}", p.toJson()) } })
+            }.toString()
         val order = MessageDigest.getInstance("SHA-256").digest((body + shas.joinToString()).toByteArray())
             .joinToString("") { "%02x".format(it) }
 
@@ -78,19 +86,18 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
         if (jobId == null) {
             if (book.isChess && !ping().chess)
                 throw IOException("Your server is too old for chess books. Recreate its container to update it, then try again.")
+            for (sha in fromPdf.values.map { it.pdf }.distinct()) {
+                onProgress(Progress(0, 0, pages.size, "Sending the PDF"))
+                if (!has("GET", "/api/pdfs/$sha")) retry { upload("/api/pdfs/$sha", book.pdf(sha), "application/pdf") }
+            }
             jobId = JSONObject(request("POST", "/api/jobs", body.toByteArray(), "application/json").decodeToString())
                 .getString("id")
             pages.forEachIndexed { i, f ->
+                if (i in fromPdf) return@forEachIndexed
                 onProgress(Progress(0, i + 1, pages.size, "Sending page ${i + 1} of ${pages.size}"))
                 val sha = shas[i]
                 // The server keeps pages from earlier jobs: only upload the ones it doesn't have.
-                val known = try {
-                    retry { request("PUT", "/api/jobs/$jobId/pages/${i + 1}/known/$sha") }; true
-                } catch (e: IOException) {
-                    if (e.message?.contains("answered 404") != true) throw e
-                    false
-                }
-                if (!known) retry { request("PUT", "/api/jobs/$jobId/pages/${i + 1}", f.readBytes(), "image/jpeg") }
+                if (!has("PUT", "/api/jobs/$jobId/pages/${i + 1}/known/$sha")) retry { request("PUT", "/api/jobs/$jobId/pages/${i + 1}", f.readBytes(), "image/jpeg") }
             }
             request("POST", "/api/jobs/$jobId/start")
             jobFile.writeText("$jobId\n$order")
@@ -171,6 +178,29 @@ class ServerClient(baseUrl: String, private val token: String, private val reade
             if (code == 401) throw IOException("The server refused the token. Pair the app again.")
             if (code !in 200..299) throw IOException("Server answered $code for $path")
             c.inputStream.use { it.readBytes() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** Asks the server whether it already has something: false when it answers 404. */
+    private suspend fun has(method: String, path: String): Boolean = try {
+        retry { request(method, path) }; true
+    } catch (e: IOException) {
+        if (e.message?.contains("answered 404") != true) throw e
+        false
+    }
+
+    /** Sends a file of any size without loading it into memory. */
+    private fun upload(path: String, file: File, type: String) = anyAddress { base ->
+        val c = open(base, "PUT", path).apply { readTimeout = 600_000 }
+        try {
+            c.doOutput = true
+            c.setFixedLengthStreamingMode(file.length())
+            c.setRequestProperty("Content-Type", type)
+            try { c.connect() } catch (e: IOException) { throw Unreachable(e) }
+            c.outputStream.use { out -> file.inputStream().use { it.copyTo(out) } }
+            if (c.responseCode !in 200..299) throw IOException("Server answered ${c.responseCode} for $path")
         } finally {
             c.disconnect()
         }
